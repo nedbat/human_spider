@@ -2,6 +2,7 @@
 
 import json
 import mimetypes
+import random
 import re
 import socket
 import time
@@ -165,7 +166,8 @@ class Req:
                 headers = {
                     "User-Agent": "nedbat's human website crawler, https://github.com/nedbat/human_spider",
                 }
-                async with session.get(url, timeout=TIMEOUT, headers=headers) as resp:
+                timeout = TIMEOUT + (random.random() * 4) - 1
+                async with session.get(url, timeout=timeout, headers=headers) as resp:
                     # from report import print_both
                     # print_both(f"   Got {url} ({ip}): status={resp.status}")
                     fetch_log.info("Fetch %s, status=%s", show_url, resp.status)
