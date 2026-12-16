@@ -22,6 +22,7 @@ I also try to track or follow other kinds of metadata on pages or sites:
 - [JSON-LD](https://json-ld.org/)
 - [webmention](https://webmention.io/)
 - [webfinger](https://swicg.github.io/activitypub-webfinger/)
+- [llms.txt](https://llmstxt.org/)
 
 ## To do
 

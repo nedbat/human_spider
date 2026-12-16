@@ -33,6 +33,7 @@ class Site:
         self.relme: set[str] = set()
         self.webmention: set[str] = set()
         self.webfinger: bool = False
+        self.llmstxt: bool = False
 
     def __str__(self) -> str:
         return self.url.rstrip("/")
@@ -71,6 +72,8 @@ class Site:
             print(f"    webmention: {w}")
         if self.webfinger:
             print("    has webfinger")
+        if self.llmstxt:
+            print("    has llms.txt")
 
 
 class Sites:
@@ -168,6 +171,7 @@ class Crawler:
         self.wander_pages: set[str] = set()
         self.rels: dict[str, set[str]] = collections.defaultdict(set)
         self.webfinger_rels: dict[str, set[str]] = collections.defaultdict(set)
+        self.llmstxts: set[str] = set()
 
     # Generic async working
 
@@ -402,6 +406,13 @@ class Crawler:
             except (ValueError, KeyError):
                 pass
 
+    async def read_llmstxt(self, site: Site) -> None:
+        req = Req("/llms.txt", base=site.url, fail_ok=True)
+        resp = await req.get()
+        if resp:
+            site.llmstxt = True
+            self.llmstxts.add(resp.url)
+
     async def just_fetch(self, site: Site, url: str) -> None:
         """Fetch a url just so it will be saved for examination."""
         await Req(url, base=site.url, fail_ok=True).get()
@@ -426,6 +437,7 @@ class Crawler:
         self.read_webmention(site, page_resp)
         await self.read_blogrolls(site, page_resp)
         await self.queue_work(self.read_webfinger, delay=1.1 * ONE_PER, site=site)
+        await self.queue_work(self.read_llmstxt, delay=1.5 * ONE_PER, site=site)
 
         hjurl = ""
         if page_resp is not None:
@@ -563,6 +575,9 @@ class Crawler:
         print(f"\nFound {len(self.webfinger_rels)} webfinger rels")
         for rel, rel_urls in sorted(self.webfinger_rels.items()):
             print(f"{rel}: {len(rel_urls)} urls, like {one_from(rel_urls)}")
+
+        print(f"\nFound {len(self.llmstxts)} llms.txt")
+        print("\n".join(sorted(self.llmstxts)))
 
     async def main(self, n_workers: int) -> None:
         await self.site_for_url("https://nedbatchelder.com")
