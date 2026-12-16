@@ -104,6 +104,7 @@ limiter = RateLimiter(one_per=ONE_PER)
 class Resp:
     resp: aiohttp.ClientResponse
     content: bytes
+    path: Path | None = None
     _soup: Any = None
 
     def soup(self):
@@ -133,9 +134,12 @@ class Resp:
                 ext = m.group(0)
         if ext is None:
             ext = ".dat"
-        with Path(dirname, f"{filename}{ext}").open("wb") as f:
-            f.write(self.content)
+        self.path = Path(dirname, f"{filename}{ext}")
+        self.path.write_bytes(self.content)
 
+    def unsave(self) -> None:
+        assert self.path is not None
+        self.path.unlink()
 
 @dataclass
 class Req:

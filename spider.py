@@ -413,8 +413,13 @@ class Crawler:
         req = Req("/llms.txt", base=site.url, fail_ok=True)
         resp = await req.get()
         if resp:
-            site.llmstxt = True
-            self.llmstxts.add(resp.url)
+            text = resp.text()
+            if text.strip().startswith(("<", "User-agent")):
+                # We got an HTML page or a robots.txt, don't keep it.
+                resp.unsave()
+            else:
+                site.llmstxt = True
+                self.llmstxts.add(resp.url)
 
     async def just_fetch(self, site: Site, url: str) -> None:
         """Fetch a url just so it will be saved for examination."""
