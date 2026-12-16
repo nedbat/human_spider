@@ -328,11 +328,14 @@ class Crawler:
         site.blogroll.add(req.url)
         roll_resp = await req.get()
         if roll_resp:
-            opml = listparser.parse(roll_resp.text())
-            for feed in opml.get("feeds", ()):
-                url = feed.get("url")
-                if url is not None:
-                    await self.site_for_url(url)
+            await self.read_opml(roll_resp)
+
+    async def read_opml(self, resp: Resp) -> None:
+        opml = listparser.parse(resp.text())
+        for feed in opml.get("feeds", ()):
+            url = feed.get("url")
+            if url is not None:
+                await self.site_for_url(url)
 
     def read_jsonld(self, site: Site, resp: Resp) -> None:
         for i, item in enumerate(
@@ -524,6 +527,11 @@ class Crawler:
             for entry in resp.soup().find_all("li", {"class": "item", "id": True}):
                 await self.site_for_url(entry["id"])
 
+    async def load_bubbles_town(self) -> None:
+        resp = await Req("https://bubbles.town/blogs.opml").get()
+        if resp:
+            await self.read_opml(resp)
+
     # Main code
 
     def print_results(self) -> None:
@@ -591,6 +599,7 @@ class Crawler:
         await self.queue_work(self.load_noai_webring)
         await self.queue_work(self.load_ooh_directory)
         await self.queue_work(self.load_personalsit_es)
+        await self.queue_work(self.load_bubbles_town)
 
         await self.run_workers(n_workers)
         self.print_results()

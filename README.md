@@ -13,6 +13,7 @@ Aggregators of blogs:
 - [Ye Olde Blogroll](https://blogroll.org/)
 - [A Website Is A Room](https://a-website-is-a-room.net/)
 - [ooh.directory](https://ooh.directory/)
+- [Bubbles](https://bubbles.town)
 
 I also try to track or follow other kinds of metadata on pages or sites:
 
@@ -28,7 +29,6 @@ I also try to track or follow other kinds of metadata on pages or sites:
 
 Other sources to explore:
 
-- https://bubbles.town
 - https://docs.octothorp.es/
 - https://theindex.fyi
 
