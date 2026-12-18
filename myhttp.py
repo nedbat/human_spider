@@ -121,7 +121,7 @@ class Resp:
 
     def text(self) -> str:
         # Assume utf-8, fix it later if we need to
-        return self.content.decode("utf-8")
+        return self.content.decode("utf-8-sig")
 
     def content_type(self) -> str:
         return self.resp.headers.get("content-type", "").partition(";")[0].strip()
