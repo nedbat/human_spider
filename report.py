@@ -4,7 +4,7 @@ import traceback
 import aiohttp
 
 
-def full_name(ecls: Exception) -> str:
+def full_name(ecls: type[Exception]) -> str:
     module = ecls.__module__
     name = ecls.__name__
     if module != "builtins":
