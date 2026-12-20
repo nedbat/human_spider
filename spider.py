@@ -279,10 +279,12 @@ class Crawler:
                 if at_type := jsonld.get("@type"):
                     if at_type == "Person":
                         name = jsonld.get("name", "")
+                        while isinstance(name, dict):
+                            name = name.get("name", "")
                         if name:
                             self.people[name].append(f"Person on {site}")
                     author = jsonld.get("author", {})
-                    if isinstance(author, dict):
+                    while isinstance(author, dict):
                         author = author.get("name", "")
                     if isinstance(author, str) and author:
                         self.people[author].append(f"{at_type} author on {site}")
@@ -345,9 +347,10 @@ class Crawler:
             resp.soup().find_all("script", {"type": "application/ld+json"})
         ):
             jsonld_str = item.string
+            if not jsonld_str:
+                continue
             filename = slug_for_url(site.url) + f"_ldjson_{i:03d}.json"
-            with Path("data", filename).open("w") as f:
-                f.write(jsonld_str)
+            Path("data", filename).write_text(jsonld_str)
             try:
                 jsonld = demjson3.decode(fix_json(jsonld_str))
             except Exception as e:
