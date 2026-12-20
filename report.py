@@ -1,12 +1,39 @@
 import sys
+import traceback
+
+import aiohttp
 
 
-def error(msg: str, e: Exception | None = None) -> None:
-    if e is not None:
-        msg += f": {e.__class__.__name__}"
-        if str(e):
-            msg += f": {e}"
-    print_both(f"** Error {msg}")
+def full_name(ecls: Exception) -> str:
+    module = ecls.__module__
+    name = ecls.__name__
+    if module != "builtins":
+        return f"{module}.{name}"
+    else:
+        return name
+
+
+QUIET_EXCEPTIONS = (OSError, aiohttp.ClientError)
+
+
+def error(msg: str, e: Exception | None = None, tb: bool = True) -> None:
+    loud = not isinstance(e, QUIET_EXCEPTIONS)
+    try:
+        if e is not None:
+            msg += f": {e.__class__.__name__}"
+            if str(e):
+                msg += f": {e}"
+            # msg += f" [{' > '.join(full_name(cls) for cls in e.__class__.__mro__)}]"
+    except Exception as ee:
+        msg = f"WTF? {ee}"
+        loud = True
+    msg = f"** Error {msg}"
+    if loud:
+        print_both(msg)
+        if tb:
+            traceback.print_exception(e)
+    else:
+        print(msg)
 
 
 def print_both(msg: str) -> None:

@@ -164,6 +164,8 @@ class Crawler:
         self.queue: asyncio.Queue[WorkItem] = asyncio.Queue()
         self.waiting: set[asyncio.Task] = set()
         self.start = 0.0
+        self.chatty = False
+        self.report_interval = 60
 
         self.sites = Sites()
         self.people: dict[str, list[str]] = collections.defaultdict(list)
@@ -182,7 +184,7 @@ class Crawler:
             retrying = False
             try:
                 await work.fn(**work.kwargs)
-                if work.retries > 10:
+                if self.chatty and work.retries > 10:
                     print_both(
                         f"** Success after {work.retries}, {work.total_delay:.3f}s: {work}"
                     )
@@ -194,7 +196,7 @@ class Crawler:
                     delay = tle.delay
                     work.retries += 1
                     work.total_delay += delay
-                    if work.retries > 10:
+                    if self.chatty and work.retries > 10:
                         print_both(
                             f"** Retrying {work}: {work.retries}, {delay:.3f}s: {tle.reason}"
                         )
@@ -243,7 +245,7 @@ class Crawler:
                     + f"{len(self.sites)} sites",
                     file=sys.stderr,
                 )
-            await asyncio.sleep(5)
+            await asyncio.sleep(self.report_interval)
 
     async def run_workers(self, n_workers: int) -> None:
         self.start = time.time()
@@ -349,7 +351,7 @@ class Crawler:
             try:
                 jsonld = demjson3.decode(fix_json(jsonld_str))
             except Exception as e:
-                error(f"parsing jsonld from {site}", e)
+                error(f"parsing jsonld from {site}", e, tb=False)
             else:
                 self.extract_facts_from_jsonld(site, jsonld)
 
@@ -467,17 +469,21 @@ class Crawler:
         req = Req(hjurl, base=site.url)
         if (resp := await req.get()) is None:
             error(f"human.json: {hjurl} returned error")
-            return None
+            return
 
         if b"<html" in resp.content:
             error(f"{hjurl} served HTML")
-            return None
+            return
 
         site.human_json = hjurl
-        hj = resp.json()
-        self.human_jsons[site.url] = len(hj.get("vouches", []))
+        try:
+            hj = resp.json()
+        except Exception as e:
+            error(f"reading human.json from {resp.url}", e, tb=False)
+            return
 
         try:
+            self.human_jsons[site.url] = len(hj.get("vouches", []))
             for vouch in hj.get("vouches", []):
                 vurl = fix_url(vouch["url"])
                 vsite = await self.site_for_url(vurl)
