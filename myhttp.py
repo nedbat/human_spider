@@ -41,7 +41,7 @@ def root_for_url(url: str) -> str:
 
 
 # Don't request from the same IP more than once per this many seconds.
-ONE_PER = 0.125
+ONE_PER = 2
 # The longest we'll wait between requests to the same IP
 MAX_ONE_PER = 10
 # How long we'll wait for an answer.

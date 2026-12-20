@@ -20,6 +20,16 @@ from parse_wander import parse_wander
 from report import error, print_both
 
 
+# A function queued with queue_work() becomes a WorkItem. These can be retried
+# if an http request raises TryLater. So it's very important that a work
+# function only make one Req().get() call. If it makes more than one, the
+# second could causes a retry, and the entire function will run again,
+# repeating the first request.
+#
+# This also means everything in the function before the request must be safe to
+# do over again.
+
+
 class Site:
     def __init__(self, url: str) -> None:
         self.url = url
@@ -547,22 +557,17 @@ class Crawler:
         if resp:
             await self.read_opml(resp)
 
-    async def load_melonland_surf_club(self) -> None:
-        url = "surf-club"
-        pages = set()
-        first_page = True
-        while True:
-            resp = await Req(url, base="https://melonland.net").get()
-            if resp:
-                for atag in resp.soup().css.select(".result .site-url a"):
-                    await self.site_for_url(atag["href"])
-                if first_page:
-                    pages = set(re.findall(r'<a href="(surf-club-\d+.html)">', resp.text()))
-            if not pages:
-                break
-            url = pages.pop()
-            first_page = False
-            await asyncio.sleep(5)
+    async def load_melonland_surf_club(self, url_suffix: str = "") -> None:
+        resp = await Req(f"surf-club{url_suffix}", base="https://melonland.net").get()
+        if resp:
+            for atag in resp.soup().css.select(".result .site-url a"):
+                await self.site_for_url(atag["href"])
+            if not url_suffix:
+                suffixes = set(re.findall(r'<a href="surf-club(-\d+.html)">', resp.text()))
+                # Each page is its own work item so a rate-limit retry only
+                # refetches that page, not the first page too.
+                for suffix in suffixes:
+                    await self.queue_work(self.load_melonland_surf_club, url_suffix=suffix)
 
     async def load_hotline_webring(self) -> None:
         resp = await Req("https://hotlinewebring.club/").get()
