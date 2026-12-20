@@ -14,6 +14,9 @@ Aggregators of blogs:
 - [A Website Is A Room](https://a-website-is-a-room.net/)
 - [ooh.directory](https://ooh.directory/)
 - [Bubbles](https://bubbles.town)
+- [MelonLand Surf Club](https://melonland.net/surf-club)
+- [Hotline webring](https://hotlinewebring.club/)
+- [geekring.net](https://geekring.net/)
 
 I also try to track or follow other kinds of metadata on pages or sites:
 
@@ -31,6 +34,7 @@ Other sources to explore:
 
 - https://docs.octothorp.es/
 - https://theindex.fyi
+- https://www.brisray.com/web/webring-list.htm
 
 Other linking standards:
 

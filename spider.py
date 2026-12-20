@@ -1,6 +1,7 @@
 import asyncio
 import collections
 import json
+import re
 import sys
 import time
 import urllib.parse
@@ -537,6 +538,37 @@ class Crawler:
         if resp:
             await self.read_opml(resp)
 
+    async def load_melonland_surf_club(self) -> None:
+        url = "surf-club"
+        pages = set()
+        first_page = True
+        while True:
+            resp = await Req(url, base="https://melonland.net").get()
+            if resp:
+                for atag in resp.soup().css.select(".result .site-url a"):
+                    await self.site_for_url(atag["href"])
+                if first_page:
+                    pages = set(re.findall(r'<a href="(surf-club-\d+.html)">', resp.text()))
+            if not pages:
+                break
+            url = pages.pop()
+            first_page = False
+            await asyncio.sleep(5)
+
+    async def load_hotline_webring(self) -> None:
+        resp = await Req("https://hotlinewebring.club/").get()
+        if resp:
+            for atag in resp.soup().css.select(".redirections .url a"):
+                await self.site_for_url(atag["href"])
+
+    async def load_geekring_net(self) -> None:
+        resp = await Req("https://geekring.net/list.txt").get()
+        if resp:
+            for line in resp.text().splitlines():
+                parts = line.split("\t")
+                if "//" in parts[1]:
+                    await self.site_for_url(parts[1])
+
     # Main code
 
     def print_results(self) -> None:
@@ -605,6 +637,9 @@ class Crawler:
         await self.queue_work(self.load_ooh_directory)
         await self.queue_work(self.load_personalsit_es)
         await self.queue_work(self.load_bubbles_town)
+        await self.queue_work(self.load_melonland_surf_club)
+        await self.queue_work(self.load_hotline_webring)
+        await self.queue_work(self.load_geekring_net)
 
         await self.run_workers(n_workers)
         self.print_results()
