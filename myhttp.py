@@ -3,6 +3,7 @@
 import asyncio
 import contextvars
 import json
+import logging
 import mimetypes
 import random
 import re
@@ -23,6 +24,9 @@ from logs import fetch_log
 
 
 warnings.filterwarnings("ignore", category=bs4.XMLParsedAsHTMLWarning)
+logger = logging.getLogger("bs4")
+logger.setLevel(logging.ERROR)
+
 truststore.inject_into_ssl()
 
 
