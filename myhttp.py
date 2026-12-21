@@ -1,5 +1,6 @@
 """HTTP helpers."""
 
+import asyncio
 import contextvars
 import json
 import mimetypes
@@ -55,8 +56,9 @@ class Reservation:
 
     RateLimiter.should_wait() makes one when it denies a request. The denied
     request retries at `when`, presents the reservation, and is let through.
-    No other request is given the same time, so requests to a resource stay
-    `one_per` seconds apart.
+    No other request is given the same time, so requests to a resource are
+    about `one_per` seconds apart. A retry that comes back a little late can
+    start a little closer than that to the next one.
     """
 
     # The rate-limited thing, an IP address.
@@ -95,6 +97,8 @@ class AccessInfo:
     one_per: float
     # The earliest time not yet given to a request.
     next_free: float
+    # The last time a request was let through.
+    last_start: float = float("-inf")
 
 
 class RateLimiter:
@@ -121,18 +125,23 @@ class RateLimiter:
         `held` to claim that slot instead of taking a new one.
         """
         now = self.clock()
-        if held is not None and held.resource == resource:
-            # Each request gets exactly one slot, so once a held slot has
-            # arrived, no one else can be using it.
-            return held if held.when > now else None
         info = self.resources.get(resource)
         if info is None:
             info = self.resources[resource] = AccessInfo(self.one_per, now)
-        slot = max(now, info.next_free)
-        info.next_free = slot + info.one_per
-        if slot <= now:
-            return None
-        return Reservation(resource, slot)
+        if held is not None and held.resource == resource:
+            # Don't make a late holder wait for spacing: every holder that
+            # was a little late would be given the same new time, they would
+            # all come back at once, and only one could win each round.
+            slot = held.when
+        else:
+            # A late holder may have just started, so keep new requests
+            # spaced from it. Each new request gets a time of its own.
+            slot = max(now, info.next_free, info.last_start + info.one_per)
+            info.next_free = slot + info.one_per
+        if slot > now:
+            return Reservation(resource, slot)
+        info.last_start = now
+        return None
 
     def slow_down(self, resource: str) -> None:
         info = self.resources[resource]
@@ -140,6 +149,27 @@ class RateLimiter:
 
 
 limiter = RateLimiter(one_per=ONE_PER)
+
+
+# Hostname to IP address. DNS can give a different answer each time, and a
+# retried request has to find the same IP to use its reservation, so look up
+# each host only once per crawl.
+ip_cache: dict[str, str] = {}
+
+
+async def resolve(host: str) -> str:
+    loop = asyncio.get_running_loop()
+    infos = await loop.getaddrinfo(
+        host, None, family=socket.AF_INET, type=socket.SOCK_STREAM
+    )
+    return str(infos[0][4][0])
+
+
+async def ip_for_host(host: str) -> str:
+    ip = ip_cache.get(host)
+    if ip is None:
+        ip = ip_cache[host] = await resolve(host)
+    return ip
 
 
 @dataclass
@@ -199,8 +229,11 @@ class Req:
             url = self.url
         url = fix_url(url)
 
-        netloc = urllib.parse.urlparse(url).netloc
-        ip = socket.gethostbyname(netloc)
+        parts = urllib.parse.urlparse(url)
+        netloc = parts.netloc
+        if not parts.hostname:
+            raise ValueError(f"No host in {url!r}")
+        ip = await ip_for_host(parts.hostname)
         show_url = f"{url} ({ip})"
         held = current_reservation.get()
         # A reservation is good for only one request.

@@ -1,5 +1,6 @@
 import asyncio
 import collections
+import itertools
 import json
 import re
 import sys
@@ -139,6 +140,10 @@ class Sites:
 
 type WorkFn = Callable[..., Coroutine[Any, Any, None]]
 
+# Lower numbers are taken from the work queue first.
+RETRY_PRIORITY = 0
+NEW_PRIORITY = 1
+
 
 class WorkItem:
     def __init__(self, fn: WorkFn, **kwargs: Any) -> None:
@@ -181,7 +186,13 @@ def one_from[T](them: Iterable[T]) -> T:
 
 class Crawler:
     def __init__(self) -> None:
-        self.queue: asyncio.Queue[WorkItem] = asyncio.Queue()
+        # Items are (priority, sequence, work). Retries go ahead of new work
+        # so they arrive close to their reserved slots, and the sequence keeps
+        # each priority first-in first-out.
+        self.queue: asyncio.PriorityQueue[tuple[int, int, WorkItem]] = (
+            asyncio.PriorityQueue()
+        )
+        self.queue_seq = itertools.count()
         self.waiting: set[asyncio.Task] = set()
         self.start = 0.0
         self.chatty = False
@@ -200,7 +211,7 @@ class Crawler:
 
     async def worker(self) -> None:
         while True:
-            work = await self.queue.get()
+            _, _, work = await self.queue.get()
             retrying = False
             token = current_reservation.set(work.reservation)
             try:
@@ -236,7 +247,10 @@ class Crawler:
                     self.queue.task_done()
 
     async def queue_work(self, fn: WorkFn, **kwargs: Any) -> None:
-        await self.queue.put(WorkItem(fn, **kwargs))
+        await self.put_work(WorkItem(fn, **kwargs), priority=NEW_PRIORITY)
+
+    async def put_work(self, work: WorkItem, priority: int) -> None:
+        await self.queue.put((priority, next(self.queue_seq), work))
 
     def do_later(self, work: WorkItem, delay: float) -> None:
         task = asyncio.create_task(self.wait_then_queue(work, delay))
@@ -250,7 +264,7 @@ class Crawler:
 
     async def wait_then_queue(self, work: WorkItem, after: float) -> None:
         await asyncio.sleep(after)
-        await self.queue.put(work)
+        await self.put_work(work, priority=RETRY_PRIORITY)
 
     async def reporter(self) -> None:
         while True:

@@ -15,6 +15,11 @@ class FakeClock:
         return self.now
 
 
+@pytest.fixture(autouse=True)
+def empty_ip_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(myhttp, "ip_cache", {})
+
+
 @pytest.fixture
 def clock() -> FakeClock:
     return FakeClock()
@@ -112,6 +117,53 @@ def test_req_retries_with_its_reservation(
         current_reservation.set(held)
         with pytest.raises(TryLater) as exc2:
             await Req("http://127.0.0.1/").get()
+        assert exc2.value.reservation == held
+
+    asyncio.run(get_twice())
+
+
+def test_overdue_holders_all_go(limiter: RateLimiter, clock: FakeClock) -> None:
+    assert limiter.should_wait("a") is None
+    held = [limiter.should_wait("a") for _ in range(4)]
+    # All the holders come back late, at about the same time: none of them
+    # should be sent away again.
+    clock.now = held[-1].when + 0.1
+    for h in held:
+        assert limiter.should_wait("a", h) is None
+
+
+def test_newcomer_waits_after_late_holder(
+    limiter: RateLimiter, clock: FakeClock
+) -> None:
+    assert limiter.should_wait("a") is None
+    held = limiter.should_wait("a")
+    assert held is not None
+    clock.now = held.when + 10
+    assert limiter.should_wait("a", held) is None
+    newcomer = limiter.should_wait("a")
+    assert newcomer is not None and newcomer.when == clock.now + 2
+
+
+def test_retry_keeps_reservation_when_dns_changes(
+    monkeypatch: pytest.MonkeyPatch, clock: FakeClock
+) -> None:
+    answers = iter(["10.0.0.1", "10.0.0.2", "10.0.0.3"])
+
+    async def fake_resolve(host: str) -> str:
+        return next(answers)
+
+    monkeypatch.setattr(myhttp, "resolve", fake_resolve)
+    monkeypatch.setattr(myhttp, "limiter", RateLimiter(one_per=2, clock=clock))
+    myhttp.limiter.should_wait("10.0.0.1")
+
+    async def get_twice() -> None:
+        with pytest.raises(TryLater) as exc1:
+            await Req("http://example.com/").get()
+        held = exc1.value.reservation
+        assert held is not None
+        current_reservation.set(held)
+        with pytest.raises(TryLater) as exc2:
+            await Req("http://example.com/").get()
         assert exc2.value.reservation == held
 
     asyncio.run(get_twice())
