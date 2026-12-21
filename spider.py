@@ -431,13 +431,12 @@ class Crawler:
         site = await self.site_for_url(console_url)
         if site.wander_js:
             return
-        req = Req(
+        resp = await Req(
             "wander.js",
             base=console_url.rstrip("/") + "/",
             fail_ok=True,
             ok_content_types=["text/javascript", "application/javascript"],
-        )
-        resp = await req.get()
+        ).get()
         if resp is not None:
             site.wander_js = True
             try:
@@ -456,8 +455,7 @@ class Crawler:
 
     async def read_webfinger(self, site: Site) -> None:
         # https://swicg.github.io/activitypub-webfinger/#forward-discovery
-        req = Req("/.well-known/webfinger", base=site.url, fail_ok=True)
-        resp = await req.get()
+        resp = await Req("/.well-known/webfinger", base=site.url, fail_ok=True).get()
         if resp:
             site.webfinger = True
             try:
@@ -468,8 +466,7 @@ class Crawler:
                 pass
 
     async def read_llmstxt(self, site: Site) -> None:
-        req = Req("/llms.txt", base=site.url, fail_ok=True)
-        resp = await req.get()
+        resp = await Req("/llms.txt", base=site.url, fail_ok=True).get()
         if resp:
             text = resp.text()
             if text.strip().startswith(("<", "User-agent")):
@@ -517,8 +514,8 @@ class Crawler:
             await self.queue_work(self.read_human_json, site=site, hjurl=hjurl)
 
     async def read_human_json(self, site: Site, hjurl: str) -> None:
-        req = Req(hjurl, base=site.url)
-        if (resp := await req.get()) is None:
+        resp = await Req(hjurl, base=site.url).get()
+        if resp is None:
             error(f"human.json: {hjurl} returned error")
             return
 
