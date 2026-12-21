@@ -1,7 +1,10 @@
 import asyncio
+import ipaddress
 import logging
 
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -9,7 +12,15 @@ from aiohttp import web
 
 import myhttp
 
-from myhttp import RateLimiter, Req, TryLater, current_reservation, limit_key
+from myhttp import (
+    RateLimiter,
+    Req,
+    Resp,
+    TryLater,
+    current_reservation,
+    limit_key,
+    load_cloudflare_nets,
+)
 
 
 class FakeClock:
@@ -23,6 +34,14 @@ class FakeClock:
 @pytest.fixture(autouse=True)
 def empty_ip_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(myhttp, "ip_cache", {})
+
+
+@pytest.fixture(autouse=True)
+def cloudflare_nets(monkeypatch: pytest.MonkeyPatch) -> None:
+    nets = ["104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13"]
+    monkeypatch.setattr(
+        myhttp, "cloudflare_nets", [ipaddress.IPv4Network(net) for net in nets]
+    )
 
 
 @pytest.fixture
@@ -263,3 +282,30 @@ def test_one_cloudflare_domain_is_limited_across_ips(
             await Req("https://b.bearblog.dev/").get()
 
     asyncio.run(get())
+
+
+def fake_response(monkeypatch: pytest.MonkeyPatch, content: bytes | None) -> None:
+    async def fake_get(req: Req) -> Resp | None:
+        if content is None:
+            return None
+        http_resp: Any = SimpleNamespace(url=req.url, headers={})
+        return Resp(http_resp, content)
+
+    monkeypatch.setattr(Req, "get", fake_get)
+
+
+def test_cloudflare_ranges_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_response(monkeypatch, b"10.1.0.0/16\n10.2.0.0/16")
+    asyncio.run(load_cloudflare_nets())
+    assert limit_key("one.com", "10.1.2.3") != limit_key("two.com", "10.1.2.3")
+    assert limit_key("one.com", "10.2.2.3") != limit_key("two.com", "10.2.2.3")
+    assert limit_key("one.com", "10.3.2.3") == limit_key("two.com", "10.3.2.3")
+
+
+@pytest.mark.parametrize("content", [None, b"", b"<html>Sorry</html>"])
+def test_unreadable_cloudflare_ranges_stop_us(
+    content: bytes | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_response(monkeypatch, content)
+    with pytest.raises((RuntimeError, ValueError)):
+        asyncio.run(load_cloudflare_nets())

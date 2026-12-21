@@ -23,6 +23,7 @@ from myhttp import (
     Resp,
     TryLater,
     current_reservation,
+    load_cloudflare_nets,
 )
 from myjson import fix_json
 from logs import fetch_log
@@ -42,14 +43,14 @@ from report import error, print_both
 
 # Hosting platforms where users' sites almost never have webfinger or llms.txt.
 # Asking thousands of subdomains for them takes a long time and finds nothing.
-BARE_PLATFORMS = (
+BARE_PLATFORMS = [
     "bearblog.dev",
     "blogspot.com",
     "nekoweb.org",
     "neocities.org",
     "substack.com",
     "tumblr.com",
-)
+]
 
 
 def on_bare_platform(url: str) -> bool:
@@ -214,7 +215,7 @@ class Crawler:
         self.waiting: set[asyncio.Task] = set()
         self.start = 0.0
         self.chatty = False
-        self.report_interval = 10
+        self.report_interval = 30
 
         self.sites = Sites()
         self.people: dict[str, list[str]] = collections.defaultdict(list)
@@ -676,6 +677,8 @@ class Crawler:
         print("\n".join(sorted(self.llmstxts)))
 
     async def main(self, n_workers: int) -> None:
+        await load_cloudflare_nets()
+
         await self.site_for_url("https://nedbatchelder.com")
         await self.queue_work(
             self.read_wanderjs,

@@ -201,27 +201,19 @@ async def ip_for_host(host: str) -> str:
     return ip
 
 
-# From https://www.cloudflare.com/ips-v4
-CLOUDFLARE_NETS = [
-    ipaddress.ip_network(net)
-    for net in [
-        "173.245.48.0/20",
-        "103.21.244.0/22",
-        "103.22.200.0/22",
-        "103.31.4.0/22",
-        "141.101.64.0/18",
-        "108.162.192.0/18",
-        "190.93.240.0/20",
-        "188.114.96.0/20",
-        "197.234.240.0/22",
-        "198.41.128.0/17",
-        "162.158.0.0/15",
-        "104.16.0.0/13",
-        "104.24.0.0/14",
-        "172.64.0.0/13",
-        "131.0.72.0/22",
-    ]
-]
+# Cloudflare's address ranges, filled in by load_cloudflare_nets().
+cloudflare_nets: list[ipaddress.IPv4Network] = []
+
+
+async def load_cloudflare_nets() -> None:
+    """Read Cloudflare's address ranges. Call this before crawling."""
+    global cloudflare_nets
+    resp = await Req("https://www.cloudflare.com/ips-v4").get()
+    nets = [ipaddress.IPv4Network(net) for net in resp.text().split()] if resp else []
+    if not nets:
+        # Without these the crawl would work, but take an hour longer.
+        raise RuntimeError("Couldn't read Cloudflare's address ranges")
+    cloudflare_nets = nets
 
 
 def limit_key(host: str, ip: str) -> str:
@@ -230,8 +222,8 @@ def limit_key(host: str, ip: str) -> str:
     Usually the IP address, since that's probably one server. But thousands of
     unrelated sites can share one Cloudflare address, so there use the domain.
     """
-    addr = ipaddress.ip_address(ip)
-    if any(addr in net for net in CLOUDFLARE_NETS):
+    addr = ipaddress.IPv4Address(ip)
+    if any(addr in net for net in cloudflare_nets):
         # This lumps together all of .co.uk, for example. That only makes us
         # slower than we have to be, and there aren't many of them.
         return ".".join(host.split(".")[-2:])
