@@ -2,6 +2,7 @@
 
 import asyncio
 import contextvars
+import ipaddress
 import json
 import logging
 import mimetypes
@@ -69,7 +70,8 @@ def root_for_url(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
-# Don't request from the same IP more than once per this many seconds.
+# Don't request from the same IP (or domain on Cloudflare, see limit_key) more
+# than once per this many seconds.
 ONE_PER = .5
 # The longest we'll wait between requests to the same IP
 MAX_ONE_PER = 10
@@ -88,7 +90,7 @@ class Reservation:
     start a little closer than that to the next one.
     """
 
-    # The rate-limited thing, an IP address.
+    # The rate-limited thing, from limit_key().
     resource: str
     # The time the request may go, on RateLimiter.clock (time.monotonic by
     # default, so not a wall-clock time).
@@ -199,6 +201,43 @@ async def ip_for_host(host: str) -> str:
     return ip
 
 
+# From https://www.cloudflare.com/ips-v4
+CLOUDFLARE_NETS = [
+    ipaddress.ip_network(net)
+    for net in [
+        "173.245.48.0/20",
+        "103.21.244.0/22",
+        "103.22.200.0/22",
+        "103.31.4.0/22",
+        "141.101.64.0/18",
+        "108.162.192.0/18",
+        "190.93.240.0/20",
+        "188.114.96.0/20",
+        "197.234.240.0/22",
+        "198.41.128.0/17",
+        "162.158.0.0/15",
+        "104.16.0.0/13",
+        "104.24.0.0/14",
+        "172.64.0.0/13",
+        "131.0.72.0/22",
+    ]
+]
+
+
+def limit_key(host: str, ip: str) -> str:
+    """What should we rate-limit on for this host?
+
+    Usually the IP address, since that's probably one server. But thousands of
+    unrelated sites can share one Cloudflare address, so there use the domain.
+    """
+    addr = ipaddress.ip_address(ip)
+    if any(addr in net for net in CLOUDFLARE_NETS):
+        # This lumps together all of .co.uk, for example. That only makes us
+        # slower than we have to be, and there aren't many of them.
+        return ".".join(host.split(".")[-2:])
+    return ip
+
+
 @dataclass
 class Resp:
     resp: aiohttp.ClientResponse
@@ -260,7 +299,7 @@ class Req:
         held = current_reservation.get()
         # A reservation is good for only one request.
         current_reservation.set(None)
-        reservation = limiter.should_wait(ip, held)
+        reservation = limiter.should_wait(limit_key(parts.hostname, ip), held)
         if reservation is not None:
             delay = reservation.when - limiter.clock()
             fetch_log.info("Delay %s for %.3f", show_url, delay)

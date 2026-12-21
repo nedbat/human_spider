@@ -1,6 +1,11 @@
 import asyncio
 
-from myhttp import TryLater
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from myhttp import Req, Resp, TryLater
 from spider import Crawler
 
 
@@ -29,3 +34,38 @@ def test_retries_go_ahead_of_new_work() -> None:
 
     asyncio.run(run())
     assert order == ["retried", "new1", "retried", "new2", "new3"]
+
+
+@pytest.mark.parametrize(
+    "site_url, optional_files",
+    [
+        ("https://someone.neocities.org", False),
+        ("https://neocities.org", True),
+        ("https://notneocities.org", True),
+        ("https://example.com", True),
+    ],
+)
+def test_optional_files_skipped_on_bare_platforms(
+    site_url: str, optional_files: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetched: list[str] = []
+
+    async def fake_get(req: Req) -> Resp | None:
+        fetched.append(req.url)
+        if req.url != site_url:
+            return None
+        http_resp: Any = SimpleNamespace(url=site_url, headers={})
+        return Resp(http_resp, b"<html></html>")
+
+    monkeypatch.setattr(Req, "get", fake_get)
+
+    async def run() -> None:
+        crawler = Crawler()
+        await crawler.site_for_url(site_url)
+        await crawler.run_workers(1)
+
+    asyncio.run(run())
+    expected = {site_url}
+    if optional_files:
+        expected |= {"/.well-known/webfinger", "/llms.txt"}
+    assert set(fetched) == expected

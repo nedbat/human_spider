@@ -9,7 +9,7 @@ from aiohttp import web
 
 import myhttp
 
-from myhttp import RateLimiter, Req, TryLater, current_reservation
+from myhttp import RateLimiter, Req, TryLater, current_reservation, limit_key
 
 
 class FakeClock:
@@ -230,3 +230,36 @@ def test_saved_extension_and_redirect_log(
     assert len(fetches) == 2
     assert "->" not in fetches[0]
     assert fetches[1] == f"Fetch {root}/start (127.0.0.1) -> {final_url}, status=200"
+
+
+@pytest.mark.parametrize(
+    "host1, host2, ip, shared",
+    [
+        # Cloudflare: unrelated domains are separate, subdomains aren't.
+        ("one.com", "two.com", "172.64.80.1", False),
+        ("a.bearblog.dev", "b.bearblog.dev", "172.67.71.181", True),
+        # Anywhere else, the same IP is the same server.
+        ("one.com", "two.com", "23.143.32.72", True),
+    ],
+)
+def test_which_hosts_share_a_limit(
+    host1: str, host2: str, ip: str, shared: bool
+) -> None:
+    assert (limit_key(host1, ip) == limit_key(host2, ip)) == shared
+
+
+def test_one_cloudflare_domain_is_limited_across_ips(
+    monkeypatch: pytest.MonkeyPatch, clock: FakeClock
+) -> None:
+    async def fake_resolve(host: str) -> str:
+        return "104.26.12.56"
+
+    monkeypatch.setattr(myhttp, "resolve", fake_resolve)
+    monkeypatch.setattr(myhttp, "limiter", RateLimiter(one_per=2, clock=clock))
+    myhttp.limiter.should_wait(limit_key("a.bearblog.dev", "172.67.71.181"))
+
+    async def get() -> None:
+        with pytest.raises(TryLater):
+            await Req("https://b.bearblog.dev/").get()
+
+    asyncio.run(get())

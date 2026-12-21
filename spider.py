@@ -40,6 +40,24 @@ from report import error, print_both
 # do over again.
 
 
+# Hosting platforms where users' sites almost never have webfinger or llms.txt.
+# Asking thousands of subdomains for them takes a long time and finds nothing.
+BARE_PLATFORMS = (
+    "bearblog.dev",
+    "blogspot.com",
+    "nekoweb.org",
+    "neocities.org",
+    "substack.com",
+    "tumblr.com",
+)
+
+
+def on_bare_platform(url: str) -> bool:
+    """Is this url a subdomain of one of the BARE_PLATFORMS?"""
+    host = urllib.parse.urlparse(url).hostname or ""
+    return host.endswith(tuple(f".{plat}" for plat in BARE_PLATFORMS))
+
+
 class Site:
     def __init__(self, url: str) -> None:
         self.url = url
@@ -483,8 +501,9 @@ class Crawler:
         await self.read_rels(site, page_resp)
         self.read_webmention(site, page_resp)
         await self.read_blogrolls(site, page_resp)
-        await self.queue_work(self.read_webfinger, site=site)
-        await self.queue_work(self.read_llmstxt, site=site)
+        if not on_bare_platform(site.url):
+            await self.queue_work(self.read_webfinger, site=site)
+            await self.queue_work(self.read_llmstxt, site=site)
 
         hjurl = ""
         if page_resp is not None:
