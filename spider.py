@@ -421,7 +421,11 @@ class Crawler:
         resp = await req.get()
         if resp is not None:
             site.wander_js = True
-            wander_data = parse_wander(resp.text())
+            try:
+                wander_data = parse_wander(resp.text())
+            except Exception as e:
+                error(f"parsing wander.js from {console_url}", e, tb=False)
+                return
             for console in wander_data["consoles"]:
                 console = fix_url(console)
                 self.wander_consoles.add(console)
