@@ -1,7 +1,7 @@
 .PHONY: spider quality test
 
 spider:
-	@-grep Found out.txt > last_found.txt
+	@-grep '^Found' out.txt > last_found.txt
 	-rm -rf data
 	mkdir data
 	uv run spider.py > out.txt
@@ -9,7 +9,7 @@ spider:
 	@cat last_found.txt
 	@rm last_found.txt
 	@echo === this time ===
-	grep '^Found' out.txt
+	@grep '^Found' out.txt
 
 quality:
 	uvx ruff check --fix *.py
