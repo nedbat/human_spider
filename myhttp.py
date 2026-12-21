@@ -30,6 +30,29 @@ def slug_for_url(url: str) -> str:
     return re.sub(r"[^\w]", "_", url.partition("://")[-1])
 
 
+def guess_ext(content_type: str) -> str | None:
+    # mimetypes guesses ".xsl" for this.
+    if content_type == "application/xml":
+        return ".xml"
+    return mimetypes.guess_extension(content_type)
+
+
+def ext_for_resp(content_type: str, url: str) -> str:
+    """Choose a file extension for a response."""
+    ext = guess_ext(content_type)
+    if ext is None and "+" in content_type:
+        # A type like "application/jrd+json" is also readable as its suffix.
+        suffix = content_type.rpartition("+")[-1]
+        ext = guess_ext(f"application/{suffix}")
+    if ext is None:
+        # Only the path: the host or query could end with a domain name, and
+        # ".com" isn't a file extension.
+        ext = Path(urllib.parse.urlparse(url).path).suffix
+        if not re.fullmatch(r"\.\w+", ext):
+            ext = ".dat"
+    return ext
+
+
 def fix_url(url: str) -> str:
     url = url.rstrip("/")
     if ":" not in url:
@@ -200,12 +223,7 @@ class Resp:
 
     def save(self, *, dirname: str = "") -> None:
         filename = slug_for_url(self.url)
-        ext = mimetypes.guess_extension(self.content_type())
-        if ext is None:
-            if m := re.search(r"\.\w+$", self.url):
-                ext = m.group(0)
-        if ext is None:
-            ext = ".dat"
+        ext = ext_for_resp(self.content_type(), self.url)
         self.path = Path(dirname, f"{filename}{ext}")
         self.path.write_bytes(self.content)
 
@@ -258,7 +276,10 @@ class Req:
                 async with session.get(url, timeout=timeout, headers=headers) as resp:
                     # from report import print_both
                     # print_both(f"   Got {url} ({ip}): status={resp.status}")
-                    fetch_log.info("Fetch %s, status=%s", show_url, resp.status)
+                    went_to = f" -> {resp.url}" if resp.history else ""
+                    fetch_log.info(
+                        "Fetch %s%s, status=%s", show_url, went_to, resp.status
+                    )
                     if resp.status == 429:
                         # In practice, I haven't seen Retry-After headers, and
                         # slowing down didn't help, I just kept getting 429's,

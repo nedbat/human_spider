@@ -1,6 +1,11 @@
 import asyncio
+import logging
+
+from pathlib import Path
 
 import pytest
+
+from aiohttp import web
 
 import myhttp
 
@@ -167,3 +172,61 @@ def test_retry_keeps_reservation_when_dns_changes(
         assert exc2.value.reservation == held
 
     asyncio.run(get_twice())
+
+
+@pytest.mark.parametrize(
+    "path, content_type, filename_end",
+    [
+        ("/finger?resource=acct:me@example.ee", "application/jrd+json", "_ee.json"),
+        ("/finger?resource=acct:me@example.ee", "application/x-unknown", "_ee.dat"),
+        ("/thing", "application/xml", "_thing.xml"),
+        ("/thing", "application/x-unknown+xml", "_thing.xml"),
+        ("/thing", "application/x-unknown+zip", "_thing.zip"),
+        ("/thing", "application/x-unknown+huh", "_thing.dat"),
+        ("/finger", "application/x-unknown", "_finger.dat"),
+        ("/thing.xyz?a=b.com", "application/x-unknown", "_com.xyz"),
+        ("/page", "text/html", "_page.html"),
+    ],
+)
+def test_saved_extension_and_redirect_log(
+    path: str,
+    content_type: str,
+    filename_end: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(myhttp, "limiter", RateLimiter(one_per=0))
+    monkeypatch.chdir(tmp_path)
+    Path("data").mkdir()
+    caplog.set_level(logging.INFO, logger="fetch")
+
+    async def handle(request: web.Request) -> web.Response:
+        if request.path == "/start":
+            raise web.HTTPFound(path)
+        return web.Response(body=b"hello", content_type=content_type)
+
+    async def fetch() -> tuple[str, str]:
+        app = web.Application()
+        app.router.add_get("/{tail:.*}", handle)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        try:
+            await web.TCPSite(runner, "127.0.0.1", 0).start()
+            root = f"http://127.0.0.1:{runner.addresses[0][1]}"
+            direct = await Req(root + path).get()
+            redirected = await Req(root + "/start").get()
+        finally:
+            await runner.cleanup()
+        assert direct is not None and redirected is not None
+        assert direct.path == redirected.path
+        return root, redirected.url
+
+    root, final_url = asyncio.run(fetch())
+
+    [saved] = Path("data").iterdir()
+    assert saved.name.endswith(filename_end)
+    fetches = [m for m in caplog.messages if m.startswith("Fetch ")]
+    assert len(fetches) == 2
+    assert "->" not in fetches[0]
+    assert fetches[1] == f"Fetch {root}/start (127.0.0.1) -> {final_url}, status=200"
