@@ -1,5 +1,6 @@
 """HTTP helpers."""
 
+import contextvars
 import json
 import mimetypes
 import random
@@ -11,7 +12,7 @@ import warnings
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Collection
+from typing import Any, Callable, Collection
 
 import aiohttp
 import bs4
@@ -41,19 +42,49 @@ def root_for_url(url: str) -> str:
 
 
 # Don't request from the same IP more than once per this many seconds.
-ONE_PER = 2
+ONE_PER = .5
 # The longest we'll wait between requests to the same IP
 MAX_ONE_PER = 10
 # How long we'll wait for an answer.
 TIMEOUT = 30
 
 
+@dataclass(frozen=True)
+class Reservation:
+    """A promise that one request may access a resource at a future time.
+
+    RateLimiter.should_wait() makes one when it denies a request. The denied
+    request retries at `when`, presents the reservation, and is let through.
+    No other request is given the same time, so requests to a resource stay
+    `one_per` seconds apart.
+    """
+
+    # The rate-limited thing, an IP address.
+    resource: str
+    # The time the request may go, on RateLimiter.clock (time.monotonic by
+    # default, so not a wall-clock time).
+    when: float
+
+
+# The reservation held by the work item now running, if any. The work
+# item's request uses it on retry so that it gets the slot it was promised.
+current_reservation: contextvars.ContextVar[Reservation | None] = (
+    contextvars.ContextVar("current_reservation", default=None)
+)
+
+
 class TryLater(Exception):
     """Raise this to try a work item again later."""
 
-    def __init__(self, delay: float, reason: str) -> None:
+    def __init__(
+        self,
+        delay: float,
+        reason: str,
+        reservation: Reservation | None = None,
+    ) -> None:
         self.delay = delay
         self.reason = reason
+        self.reservation = reservation
 
 
 @dataclass
@@ -62,35 +93,46 @@ class AccessInfo:
 
     # How many seconds between requests?
     one_per: float
-    # The last time we allowed a request through.
-    last_allowed: float
-    # The farthest-out reserved slot for a denied request.
-    next_ok: float
+    # The earliest time not yet given to a request.
+    next_free: float
 
 
 class RateLimiter:
     """Track access to resources."""
 
-    def __init__(self, one_per: float) -> None:
+    def __init__(
+        self,
+        one_per: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.one_per = one_per
+        self.clock = clock
         self.resources: dict[str, AccessInfo] = {}
 
-    def should_wait(self, resource: str) -> float:
-        """How long should we wait to access this resource?"""
-        now = time.time()
+    def should_wait(
+        self,
+        resource: str,
+        held: Reservation | None = None,
+    ) -> Reservation | None:
+        """Can we access this resource now?
+
+        Returns None if the request can go now, or the reservation for the
+        slot to wait for. Pass back a reservation from an earlier call as
+        `held` to claim that slot instead of taking a new one.
+        """
+        now = self.clock()
+        if held is not None and held.resource == resource:
+            # Each request gets exactly one slot, so once a held slot has
+            # arrived, no one else can be using it.
+            return held if held.when > now else None
         info = self.resources.get(resource)
         if info is None:
-            self.resources[resource] = AccessInfo(
-                one_per=self.one_per, last_allowed=now, next_ok=now + self.one_per
-            )
-            return 0
-        if now >= info.last_allowed + info.one_per:
-            info.last_allowed = now
-            return 0
-        # Deny: reserve the next slot past the current queue end.
-        delay_until = max(info.next_ok, info.last_allowed + info.one_per)
-        info.next_ok = delay_until + info.one_per
-        return delay_until - now
+            info = self.resources[resource] = AccessInfo(self.one_per, now)
+        slot = max(now, info.next_free)
+        info.next_free = slot + info.one_per
+        if slot <= now:
+            return None
+        return Reservation(resource, slot)
 
     def slow_down(self, resource: str) -> None:
         info = self.resources[resource]
@@ -141,6 +183,7 @@ class Resp:
         assert self.path is not None
         self.path.unlink()
 
+
 @dataclass
 class Req:
     url: str
@@ -159,10 +202,18 @@ class Req:
         netloc = urllib.parse.urlparse(url).netloc
         ip = socket.gethostbyname(netloc)
         show_url = f"{url} ({ip})"
-        delay = limiter.should_wait(ip)
-        if delay > 0:
+        held = current_reservation.get()
+        # A reservation is good for only one request.
+        current_reservation.set(None)
+        reservation = limiter.should_wait(ip, held)
+        if reservation is not None:
+            delay = reservation.when - limiter.clock()
             fetch_log.info("Delay %s for %.3f", show_url, delay)
-            raise TryLater(delay=delay, reason=f"limit for {netloc} ({ip})")
+            raise TryLater(
+                delay=delay,
+                reason=f"limit for {netloc} ({ip})",
+                reservation=reservation,
+            )
 
         fetch_log.info("Start %s", show_url)
         try:

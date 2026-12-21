@@ -1,4 +1,4 @@
-.PHONY: spider quality
+.PHONY: spider quality test
 
 spider:
 	@-grep Found out.txt > last_found.txt
@@ -14,3 +14,6 @@ spider:
 quality:
 	uvx ruff check --fix *.py
 	uvx mypy --ignore-missing-imports *.py
+
+test:
+	uv run --with pytest pytest tests

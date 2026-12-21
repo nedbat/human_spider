@@ -13,7 +13,16 @@ from typing import Any, Callable, Iterable, Iterator
 import demjson3
 import listparser
 
-from myhttp import fix_url, root_for_url, slug_for_url, Req, Resp, ONE_PER, TryLater
+from myhttp import (
+    fix_url,
+    root_for_url,
+    slug_for_url,
+    Req,
+    Reservation,
+    Resp,
+    TryLater,
+    current_reservation,
+)
 from myjson import fix_json
 from logs import fetch_log
 from parse_wander import parse_wander
@@ -137,6 +146,7 @@ class WorkItem:
         self.kwargs = kwargs
         self.retries = 0
         self.total_delay = 0.0
+        self.reservation: Reservation | None = None
 
     def __str__(self) -> str:
         args = ", ".join(f"{k}={v!r}" for k, v in self.kwargs.items())
@@ -175,7 +185,7 @@ class Crawler:
         self.waiting: set[asyncio.Task] = set()
         self.start = 0.0
         self.chatty = False
-        self.report_interval = 60
+        self.report_interval = 10
 
         self.sites = Sites()
         self.people: dict[str, list[str]] = collections.defaultdict(list)
@@ -192,6 +202,7 @@ class Crawler:
         while True:
             work = await self.queue.get()
             retrying = False
+            token = current_reservation.set(work.reservation)
             try:
                 await work.fn(**work.kwargs)
                 if self.chatty and work.retries > 10:
@@ -206,11 +217,12 @@ class Crawler:
                     delay = tle.delay
                     work.retries += 1
                     work.total_delay += delay
+                    work.reservation = tle.reservation
                     if self.chatty and work.retries > 10:
                         print_both(
                             f"** Retrying {work}: {work.retries}, {delay:.3f}s: {tle.reason}"
                         )
-                    self.do_later(work, delay, mark_done=True)
+                    self.do_later(work, delay)
                     retrying = True
                     continue
             except Exception as e:
@@ -219,24 +231,20 @@ class Crawler:
                 #     import traceback
                 #     print(traceback.format_exc(), file=sys.stderr)
             finally:
+                current_reservation.reset(token)
                 if not retrying:
                     self.queue.task_done()
 
-    async def queue_work(self, fn: WorkFn, *, delay: float = 0, **kwargs: Any) -> None:
-        work = WorkItem(fn, **kwargs)
-        if delay:
-            self.do_later(work, delay)
-        else:
-            await self.queue.put(work)
+    async def queue_work(self, fn: WorkFn, **kwargs: Any) -> None:
+        await self.queue.put(WorkItem(fn, **kwargs))
 
-    def do_later(self, work: WorkItem, delay: float, mark_done: bool = False) -> None:
+    def do_later(self, work: WorkItem, delay: float) -> None:
         task = asyncio.create_task(self.wait_then_queue(work, delay))
         self.waiting.add(task)
 
         def done_callback(task):
             self.waiting.discard(task)
-            if mark_done:
-                self.queue.task_done()
+            self.queue.task_done()
 
         task.add_done_callback(done_callback)
 
@@ -333,10 +341,7 @@ class Crawler:
             "link", {"rel": "blogroll", "type": "text/xml", "href": True}
         ):
             if href := item["href"].strip():
-                # These are most likely same-site URLs, so wait a bit.
-                await self.queue_work(
-                    self.read_one_blogroll, delay=1.1 * ONE_PER, site=site, href=href
-                )
+                await self.queue_work(self.read_one_blogroll, site=site, href=href)
 
     async def read_one_blogroll(self, site: Site, href: str) -> None:
         req = Req(href, base=site.url, fail_ok=True)
@@ -460,8 +465,8 @@ class Crawler:
         await self.read_rels(site, page_resp)
         self.read_webmention(site, page_resp)
         await self.read_blogrolls(site, page_resp)
-        await self.queue_work(self.read_webfinger, delay=1.1 * ONE_PER, site=site)
-        await self.queue_work(self.read_llmstxt, delay=1.5 * ONE_PER, site=site)
+        await self.queue_work(self.read_webfinger, site=site)
+        await self.queue_work(self.read_llmstxt, site=site)
 
         hjurl = ""
         if page_resp is not None:
@@ -471,12 +476,7 @@ class Crawler:
                 hjurl = item["href"]
                 break
         if hjurl:
-            await self.queue_work(
-                self.read_human_json,
-                delay=2.25 * ONE_PER,
-                site=site,
-                hjurl=hjurl,
-            )
+            await self.queue_work(self.read_human_json, site=site, hjurl=hjurl)
 
     async def read_human_json(self, site: Site, hjurl: str) -> None:
         req = Req(hjurl, base=site.url)
