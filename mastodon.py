@@ -24,6 +24,13 @@ NOT_MASTODON = [
     "youtube.com",
 ]
 
+# The webfinger links that point to the account itself.
+WEBFINGER_ACCOUNT_RELS = [
+    "self",
+    "http://webfinger.net/rel/profile-page",
+    "https://webfinger.net/rel/profile-page",
+]
+
 
 # Mastodon servers usually allow 300 API requests per 5 minutes.
 MASTODON_ONE_PER = 1.1
@@ -97,6 +104,25 @@ def parse_mastodon(text: str) -> tuple[str, str] | None:
     if any(host == site or host.endswith(f".{site}") for site in NOT_MASTODON):
         return None
     return user.lower(), host
+
+
+def webfinger_accounts(finger: Any) -> Iterator[str]:
+    """The handles and URLs in a webfinger response that might be accounts."""
+    # Anyone can put anything in this file, so don't trust its structure.
+    if not isinstance(finger, dict):
+        return
+    texts = [finger.get("subject")]
+    aliases = finger.get("aliases")
+    if isinstance(aliases, list):
+        texts += aliases
+    links = finger.get("links")
+    if isinstance(links, list):
+        for link in links:
+            if isinstance(link, dict) and link.get("rel") in WEBFINGER_ACCOUNT_RELS:
+                texts.append(link.get("href"))
+    for text in texts:
+        if isinstance(text, str):
+            yield text.removeprefix("acct:")
 
 
 class Mastodon:

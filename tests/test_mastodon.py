@@ -117,6 +117,39 @@ def test_mastodon_websites_are_crawled(
     assert fetched.count(ME_LOOKUP) == 1
 
 
+@pytest.mark.parametrize(
+    "finger, looked_up",
+    [
+        ({"subject": "acct:me@social.example", "links": []}, True),
+        ({"aliases": ["https://social.example/@me"]}, True),
+        (
+            {
+                "links": [
+                    {
+                        "rel": "http://webfinger.net/rel/profile-page",
+                        "href": "https://social.example/@me",
+                    }
+                ]
+            },
+            True,
+        ),
+        ({"links": [{"rel": "self", "href": "https://social.example/users/me"}]}, True),
+        ({"links": [{"rel": "other", "href": "https://social.example/@me"}]}, False),
+        ({"subject": 17, "aliases": None, "links": ["x", {"rel": "self"}]}, False),
+        (["https://social.example/@me"], False),
+        ("<html>not found</html>", False),
+    ],
+)
+def test_webfinger_leads_to_accounts(
+    finger: Any, looked_up: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetched = crawl(
+        monkeypatch,
+        {HOME: "<html></html>", "/.well-known/webfinger": finger, ME_LOOKUP: ME},
+    )
+    assert fetched.count(ME_LOOKUP) == looked_up
+
+
 def test_mastodon_accounts_dont_lead_to_accounts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -13,7 +13,7 @@ from typing import Any, Callable, Iterable, Iterator
 
 import listparser
 
-from mastodon import Mastodon
+from mastodon import Mastodon, webfinger_accounts
 from myhttp import (
     fix_url,
     root_for_url,
@@ -492,6 +492,7 @@ class Crawler:
             site.webfinger = True
             try:
                 finger = resp.json()
+                await self.mastodon.queue_accounts(webfinger_accounts(finger))
                 for link in finger["links"]:
                     self.webfinger_rels[link["rel"]].add(site.url)
             except (ValueError, KeyError):
