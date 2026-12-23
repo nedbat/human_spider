@@ -346,8 +346,10 @@ class Crawler:
                         name = jsonld.get("name", "")
                         while isinstance(name, dict):
                             name = name.get("name", "")
-                        if name:
-                            self.people[name].append(f"Person on {site}")
+                        if isinstance(name, str):
+                            name = [name]
+                        for n in name or ():
+                            self.people[n].append(f"Person on {site}")
                     author = jsonld.get("author", {})
                     while isinstance(author, dict):
                         author = author.get("name", "")
