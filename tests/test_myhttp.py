@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import aiohttp
 import pytest
 
 from aiohttp import web
@@ -70,6 +71,15 @@ def test_requests_are_spaced_out(limiter: RateLimiter, clock: FakeClock) -> None
 def test_resources_are_independent(limiter: RateLimiter) -> None:
     assert limiter.should_wait("a") is None
     assert limiter.should_wait("b") is None
+
+
+def test_slower_resource(limiter: RateLimiter, clock: FakeClock) -> None:
+    assert limiter.should_wait("a", one_per=5) is None
+    res = limiter.should_wait("a", one_per=5)
+    assert res is not None and res.when == clock.now + 5
+    assert limiter.should_wait("b") is None
+    res = limiter.should_wait("b")
+    assert res is not None and res.when == clock.now + 2
 
 
 def test_held_slot_beats_a_newcomer(limiter: RateLimiter, clock: FakeClock) -> None:
@@ -288,7 +298,7 @@ def fake_response(monkeypatch: pytest.MonkeyPatch, content: bytes | None) -> Non
     async def fake_get(req: Req) -> Resp | None:
         if content is None:
             return None
-        http_resp: Any = SimpleNamespace(url=req.url, headers={})
+        http_resp: Any = SimpleNamespace(url=req.url, headers={}, charset=None)
         return Resp(http_resp, content)
 
     monkeypatch.setattr(Req, "get", fake_get)

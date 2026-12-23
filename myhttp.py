@@ -146,17 +146,22 @@ class RateLimiter:
         self,
         resource: str,
         held: Reservation | None = None,
+        one_per: float = 0,
     ) -> Reservation | None:
         """Can we access this resource now?
 
         Returns None if the request can go now, or the reservation for the
         slot to wait for. Pass back a reservation from an earlier call as
         `held` to claim that slot instead of taking a new one.
+
+        `one_per` is for resources that need more seconds between requests
+        than usual. It stays in effect for all later requests.
         """
         now = self.clock()
         info = self.resources.get(resource)
         if info is None:
             info = self.resources[resource] = AccessInfo(self.one_per, now)
+        info.one_per = max(info.one_per, one_per)
         if held is not None and held.resource == resource:
             # Don't make a late holder wait for spacing: every holder that
             # was a little late would be given the same new time, they would
@@ -249,6 +254,11 @@ class Resp:
     def json(self) -> dict:
         return json.loads(self.content)
 
+    def next_url(self) -> str | None:
+        """The next page of results, from the Link header."""
+        link = self.resp.links.get("next")
+        return str(link["url"]) if link else None
+
     def text(self) -> str:
         # Try utf-8 first: other encodings are rarely valid utf-8 by accident,
         # but the charset in the header is often wrong.
@@ -282,6 +292,8 @@ class Req:
     fail_ok: bool = False
     ok_errors: Collection[int] = ()
     ok_content_types: Collection[str] = ()
+    # Seconds between requests, if this server needs more than ONE_PER.
+    one_per: float = 0
 
     async def get(self) -> Resp | None:
         if self.base:
@@ -299,7 +311,9 @@ class Req:
         held = current_reservation.get()
         # A reservation is good for only one request.
         current_reservation.set(None)
-        reservation = limiter.should_wait(limit_key(parts.hostname, ip), held)
+        reservation = limiter.should_wait(
+            limit_key(parts.hostname, ip), held, self.one_per
+        )
         if reservation is not None:
             delay = reservation.when - limiter.clock()
             fetch_log.info("Delay %s for %.3f", show_url, delay)
