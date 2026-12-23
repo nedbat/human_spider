@@ -896,4 +896,4 @@ class Crawler:
 
 
 if __name__ == "__main__":
-    asyncio.run(Crawler().main(40))
+    asyncio.run(Crawler().main(120))
