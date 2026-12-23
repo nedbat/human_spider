@@ -25,8 +25,7 @@ from logs import fetch_log
 
 
 warnings.filterwarnings("ignore", category=bs4.XMLParsedAsHTMLWarning)
-logger = logging.getLogger("bs4")
-logger.setLevel(logging.ERROR)
+logging.getLogger("bs4").setLevel(logging.ERROR)
 
 truststore.inject_into_ssl()
 
