@@ -1,5 +1,7 @@
 import re
 
+import demjson3
+
 
 def fix_json(jstr: str) -> str:
     """Correct some JSON errors that Schema.org accepts.
@@ -27,3 +29,21 @@ def fix_json(jstr: str) -> str:
     if partial:
         fixed.append(partial)
     return "\n".join(fixed)
+
+
+def parse_json(text: str) -> dict | list:
+    """Parse JSON as leniently as Schema.org does.
+
+    Like their validator, use the first value and ignore any text after it.
+    """
+    text = fix_json(text)
+    try:
+        return demjson3.decode(text)
+    except demjson3.JSONDecodeError as e:
+        if "after end of JSON value" not in str(e):
+            raise
+        first = demjson3.decode(text[: e.position.char_position])
+        # If the opening brace is missing, the first value is only a string.
+        if not isinstance(first, (dict, list)):
+            raise
+        return first
