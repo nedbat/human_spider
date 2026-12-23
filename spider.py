@@ -58,6 +58,21 @@ def on_bare_platform(url: str) -> bool:
     return host.endswith(tuple(f".{plat}" for plat in BARE_PLATFORMS))
 
 
+def is_llmstxt(text: str) -> bool:
+    """Is this really an llms.txt, not some other file the server gave us?"""
+    if "\0" in text:
+        # An image or other binary file.
+        return False
+    text = text.lstrip("\ufeff \t\r\n")
+    if text.startswith(("<", "User-agent")):
+        # An HTML page or a robots.txt.
+        return False
+    # WriteFreely's 404 page is "Post not found.<!DOCTYPE HTML>...". Only check
+    # the first line, because a real llms.txt can mention HTML tags.
+    first_line = text.partition("\n")[0]
+    return not re.search(r"<!doctype|<html", first_line, re.IGNORECASE)
+
+
 class Site:
     def __init__(self, url: str) -> None:
         self.url = url
@@ -467,13 +482,11 @@ class Crawler:
     async def read_llmstxt(self, site: Site) -> None:
         resp = await Req("/llms.txt", base=site.url, fail_ok=True).get()
         if resp:
-            text = resp.text()
-            if text.strip().startswith(("<", "User-agent")):
-                # We got an HTML page or a robots.txt, don't keep it.
-                resp.unsave()
-            else:
+            if is_llmstxt(resp.text()):
                 site.llmstxt = True
                 self.llmstxts.add(resp.url)
+            else:
+                resp.unsave()
 
     async def just_fetch(self, site: Site, url: str) -> None:
         """Fetch a url just so it will be saved for examination."""
