@@ -1,7 +1,7 @@
 .PHONY: spider quality test
 
 spider:
-	@-grep '^Found' out.txt > last_found.txt
+	@-test -e last_found.txt || grep '^Found' out.txt > last_found.txt
 	-rm -rf data
 	mkdir data
 	uv run spider.py > out.txt
