@@ -424,7 +424,7 @@ class Crawler:
 
     def read_relme(self, site: Site, resp: Resp) -> None:
         # <a href="https://bsky.app/profile/nedbat.com" rel="me">bluesky</a>
-        for tag in resp.soup().find_all("a", {"rel": "me", "href": True}):
+        for tag in resp.soup().find_all(["a", "link"], {"rel": "me", "href": True}):
             if href := tag["href"].strip():
                 site.relme.add(href)
 
