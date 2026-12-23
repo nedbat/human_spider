@@ -76,7 +76,7 @@ ONE_PER = .5
 # The longest we'll wait between requests to the same IP
 MAX_ONE_PER = 10
 # How long we'll wait for an answer.
-TIMEOUT = 30
+TIMEOUT: float = 30
 
 
 @dataclass(frozen=True)
@@ -183,6 +183,13 @@ class RateLimiter:
 
 
 limiter = RateLimiter(one_per=ONE_PER)
+
+
+def configure_http(one_per: float, timeout: float) -> None:
+    """Change the default request spacing and timeout. Call this before crawling."""
+    global TIMEOUT
+    limiter.one_per = one_per
+    TIMEOUT = timeout
 
 
 # Hostname to IP address. DNS can give a different answer each time, and a

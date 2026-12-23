@@ -6,6 +6,7 @@ from typing import Any, Awaitable, Callable, Iterable, Iterator
 import aiohttp
 import bs4
 
+from config import MastodonConfig
 from myhttp import (
     Req,
     TryLater,
@@ -36,11 +37,6 @@ WEBFINGER_ACCOUNT_RELS = [
 MASTODON_ONE_PER = 1.1
 # They also allow only 300 requests per 15 minutes for pages after the first.
 MASTODON_PAGED_ONE_PER = 3.3
-# How many accounts to read the lists of. Each one can lead to hundreds of
-# sites, which lead to more accounts, so without a limit we might never finish.
-MASTODON_MAX_ACCOUNTS = 99999999
-# How many pages of followers, and of follows, to read for each account.
-MASTODON_MAX_PAGES = 500
 # The most accounts a server will put on a page.
 MASTODON_PAGE_SIZE = 80
 
@@ -135,9 +131,11 @@ class Mastodon:
 
     def __init__(
         self,
+        config: MastodonConfig,
         queue_work: Callable[..., Awaitable[None]],
         site_for_url: Callable[[str], Awaitable[Any]],
     ) -> None:
+        self.config = config
         self.queue_work = queue_work
         self.site_for_url = site_for_url
         # Accounts we've queued, as (user, host).
@@ -148,6 +146,8 @@ class Mastodon:
 
     async def queue_accounts(self, texts: Iterable[str]) -> None:
         """Examine the accounts among these handles and URLs."""
+        if not self.config.enabled:
+            return
         for text in texts:
             acct = parse_mastodon(text)
             if acct is not None and acct not in self.queued:
@@ -157,7 +157,10 @@ class Mastodon:
 
     def enough(self) -> bool:
         """Have we read the lists of as many accounts as we want to?"""
-        return sum(self.accounts.values()) >= MASTODON_MAX_ACCOUNTS
+        # Each account can lead to hundreds of sites, which lead to more accounts,
+        # so without a limit we might never finish.
+        limit = self.config.max_accounts
+        return bool(limit) and sum(self.accounts.values()) >= limit
 
     async def read_mastodon_account(self, user: str, host: str) -> None:
         if self.enough():
@@ -182,7 +185,11 @@ class Mastodon:
         public = not account.get("hide_collections")
         self.accounts[url] = public
         if public:
-            for kind in ["followers", "following"]:
+            kinds = {
+                "followers": self.config.followers,
+                "following": self.config.following,
+            }
+            for kind in [kind for kind, wanted in kinds.items() if wanted]:
                 await self.queue_work(
                     self.read_mastodon_list,
                     url=f"https://{host}/api/v1/accounts/{account['id']}/{kind}?limit={MASTODON_PAGE_SIZE}",
@@ -212,13 +219,14 @@ class Mastodon:
             for link in mastodon_profile_links(account):
                 await self.site_for_url(link)
         next_url = resp.next_url()
-        if next_url and page < MASTODON_MAX_PAGES:
+        limit = self.config.max_pages
+        if next_url and (not limit or page < limit):
             await self.queue_work(self.read_mastodon_list, url=next_url, page=page + 1)
 
     def print_results(self) -> None:
         public = sum(self.accounts.values())
         print(
             f"\nFound {len(self.accounts)} mastodon accounts, "
-            + f"{public} with public lists (limit {MASTODON_MAX_ACCOUNTS}), "
+            + f"{public} with public lists (limit {self.config.max_accounts or 'none'}), "
             + f"read {self.pages} pages"
         )

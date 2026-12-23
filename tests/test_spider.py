@@ -1,4 +1,5 @@
 import asyncio
+import json
 import re
 
 from types import SimpleNamespace
@@ -8,12 +9,13 @@ import pytest
 
 import spider
 
+from config import Config, FetchConfig, StartConfig
 from myhttp import HttpStats, Req, Resp, TryLater
 from spider import Crawler, is_llmstxt
 
 
 def test_retries_go_ahead_of_new_work() -> None:
-    crawler = Crawler()
+    crawler = Crawler(Config())
     order: list[str] = []
     tried = False
 
@@ -63,7 +65,7 @@ def test_optional_files_skipped_on_bare_platforms(
     monkeypatch.setattr(Req, "get", fake_get)
 
     async def run() -> None:
-        crawler = Crawler()
+        crawler = Crawler(Config())
         await crawler.site_for_url(site_url)
         await crawler.run_workers(1)
 
@@ -103,8 +105,7 @@ def test_progress_report(
         await asyncio.sleep(0.15)
 
     async def run() -> None:
-        crawler = Crawler()
-        crawler.report_interval = 0.05
+        crawler = Crawler(Config(report_interval=0.05))
         await crawler.queue_work(busy)
         await crawler.queue_work(busy)
         await crawler.run_workers(1)
@@ -115,3 +116,103 @@ def test_progress_report(
     assert match
     # 5 requests in at least 0.05 seconds.
     assert 0 < float(match[1]) <= 100
+
+
+# A site that uses every kind of optional fetch.
+BUSY_HTML = """
+    <link rel="human-json" href="/human.json">
+    <link rel="blogroll" type="text/xml" href="/roll.opml">
+    <link rel="meta" href="/labels.rdf">
+"""
+VOUCHES = {"vouches": [{"url": f"https://friend{num}.example"} for num in range(5)]}
+
+
+def run_main(monkeypatch: pytest.MonkeyPatch, config: Config) -> set[str]:
+    """Run a whole crawl with fake pages, returning the URLs requested."""
+    fetched: set[str] = set()
+    pages = {
+        "https://home.example": BUSY_HTML,
+        "/human.json": json.dumps(VOUCHES),
+    }
+
+    async def fake_get(req: Req) -> Resp | None:
+        fetched.add(req.url)
+        body = pages.get(req.url)
+        if body is None:
+            return None
+        http_resp: Any = SimpleNamespace(url=req.url, headers={})
+        return Resp(http_resp, body.encode())
+
+    async def no_nets() -> None:
+        pass
+
+    monkeypatch.setattr(Req, "get", fake_get)
+    monkeypatch.setattr(spider, "load_cloudflare_nets", no_nets)
+    monkeypatch.setattr(spider, "configure_http", lambda one_per, timeout: None)
+    asyncio.run(Crawler(config).main())
+    return fetched
+
+
+START = StartConfig(
+    sites=("https://home.example",),
+    wander=("https://wander.example",),
+    directories=("indieblog",),
+)
+
+
+@pytest.mark.parametrize(
+    "setting, url",
+    [
+        ("llmstxt", "/llms.txt"),
+        ("webfinger", "/.well-known/webfinger"),
+        ("human_json", "/human.json"),
+        ("wander", "wander.js"),
+        ("blogrolls", "https://home.example/roll.opml"),
+        ("rel_meta", "/labels.rdf"),
+    ],
+)
+def test_fetch_settings(
+    setting: str, url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    on = run_main(monkeypatch, Config(start=START))
+    fetch = FetchConfig(**{setting: False})
+    off = run_main(monkeypatch, Config(start=START, fetch=fetch))
+    # Some requests have the whole URL, and some have it relative to the site.
+    assert any(url.endswith(got) for got in on)
+    assert not any(url.endswith(got) for got in off)
+
+
+def test_start_directories(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetched = run_main(monkeypatch, Config(start=START))
+    assert "https://indieblog.page/export" in fetched
+    assert "https://blogroll.org/" not in fetched
+
+
+def test_max_sites(monkeypatch: pytest.MonkeyPatch) -> None:
+    start = StartConfig(sites=("https://home.example",), wander=(), directories=())
+    fetched = run_main(monkeypatch, Config(max_sites=3, start=start))
+    assert {url for url in fetched if url.startswith("https:")} == {
+        "https://home.example",
+        "https://friend0.example",
+        "https://friend1.example",
+    }
+    # The sites we do have are still examined completely.
+    assert "/llms.txt" in fetched
+
+
+@pytest.mark.parametrize("max_retries, tries", [(0, 1), (2, 3)])
+def test_max_retries(max_retries: int, tries: int) -> None:
+    count = 0
+
+    async def never_works() -> None:
+        nonlocal count
+        count += 1
+        raise TryLater(delay=0, reason="test")
+
+    async def run() -> None:
+        crawler = Crawler(Config(max_retries=max_retries))
+        await crawler.queue_work(never_works)
+        await crawler.run_workers(1)
+
+    asyncio.run(run())
+    assert count == tries

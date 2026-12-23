@@ -10,7 +10,8 @@ import pytest
 
 import mastodon
 
-from mastodon import MASTODON_MAX_PAGES, parse_mastodon
+from config import Config, MastodonConfig
+from mastodon import parse_mastodon
 from myhttp import RateLimiter, Req, Resp, TryLater, current_reservation
 from spider import Crawler
 
@@ -56,6 +57,7 @@ def crawl(
     monkeypatch: pytest.MonkeyPatch,
     pages: dict[str, Any],
     nexts: dict[str, str] | None = None,
+    config: MastodonConfig = MastodonConfig(),
 ) -> list[str]:
     """Crawl fake pages starting from HOME, returning the URLs requested.
 
@@ -83,7 +85,7 @@ def crawl(
     monkeypatch.setattr(mastodon, "MASTODON_PAGED_ONE_PER", 0)
 
     async def run() -> None:
-        crawler = Crawler()
+        crawler = Crawler(Config(mastodon=config))
         await crawler.site_for_url(HOME)
         await crawler.run_workers(1)
 
@@ -186,16 +188,23 @@ def test_mastodon_continues_through_web_pages(monkeypatch: pytest.MonkeyPatch) -
     assert "https://other.example/api/v1/accounts/lookup?acct=friend" in fetched
 
 
-def test_mastodon_reads_only_the_first_pages(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("max_pages, num_read", [(3, 3), (0, 21)])
+def test_mastodon_reads_only_the_first_pages(
+    max_pages: int, num_read: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
     urls = [ME_FOLLOWERS, *(f"{ME_FOLLOWERS}&max_id={i}" for i in range(20))]
     pages: dict[str, Any] = {url: [] for url in urls}
     pages |= {HOME: HOME_HTML, ME_LOOKUP: ME, ME_FOLLOWING: []}
-    fetched = crawl(monkeypatch, pages, nexts=dict(zip(urls, urls[1:])))
-    assert [url for url in fetched if url in urls] == urls[:MASTODON_MAX_PAGES]
+    fetched = crawl(
+        monkeypatch,
+        pages,
+        nexts=dict(zip(urls, urls[1:])),
+        config=MastodonConfig(max_pages=max_pages),
+    )
+    assert [url for url in fetched if url in urls] == urls[:num_read]
 
 
 def test_mastodon_account_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(mastodon, "MASTODON_MAX_ACCOUNTS", 2)
     pages: dict[str, Any] = {HOME: ""}
     # The first account is hidden, so it doesn't count toward the limit.
     for num in range(5):
@@ -207,9 +216,26 @@ def test_mastodon_account_limit(monkeypatch: pytest.MonkeyPatch) -> None:
         }
         pages[f"{API}/{num}/followers?limit=80"] = []
         pages[f"{API}/{num}/following?limit=80"] = []
-    fetched = crawl(monkeypatch, pages)
+    fetched = crawl(monkeypatch, pages, config=MastodonConfig(max_accounts=2))
     followers = [url for url in fetched if "/followers" in url]
     assert followers == [f"{API}/{num}/followers?limit=80" for num in (1, 2)]
+
+
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        (MastodonConfig(), {ME_LOOKUP, ME_FOLLOWERS, ME_FOLLOWING}),
+        (MastodonConfig(followers=False), {ME_LOOKUP, ME_FOLLOWING}),
+        (MastodonConfig(following=False), {ME_LOOKUP, ME_FOLLOWERS}),
+        (MastodonConfig(enabled=False), set()),
+    ],
+)
+def test_mastodon_settings(
+    config: MastodonConfig, expected: set[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pages = {HOME: HOME_HTML, ME_LOOKUP: ME, ME_FOLLOWERS: [], ME_FOLLOWING: []}
+    fetched = crawl(monkeypatch, pages, config=config)
+    assert {url for url in fetched if url.startswith(API)} == expected
 
 
 def test_mastodon_hidden_lists_arent_requested(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -268,7 +294,7 @@ def test_mastodon_later_pages_are_spaced_out(monkeypatch: pytest.MonkeyPatch) ->
 
     async def run() -> None:
         nonlocal now
-        crawler = Crawler()
+        crawler = Crawler(Config())
         todo: list[tuple[float, int, int, Any]] = [
             (0.0, seq, page, None) for seq, page in enumerate([2, 2, 2, 1, 1, 1, 1])
         ]

@@ -1,0 +1,43 @@
+# The default settings for a crawl. Your own config file only needs the settings
+# you want to change: any it leaves out will have the values shown here.
+
+# Overall size and speed
+workers = 120
+max_sites = 0               # ignore new sites after this many; 0 means no limit
+one_per = 0.5               # seconds between requests to one server
+timeout = 30                # seconds to wait for an answer
+max_retries = 20            # times to requeue rate-limited work
+report_interval = 30        # seconds between progress lines
+
+# Where to begin
+[start]
+sites = ["https://nedbatchelder.com"]
+wander = ["https://susam.net/wander"]
+directories = [
+    "indieblog",
+    "blogroll_org",
+    "a_website_is_a_room",
+    "noai_webring",
+    "ooh_directory",
+    "personalsit_es",
+    "bubbles_town",
+    "melonland_surf_club",
+    "hotline_webring",
+    "geekring_net",
+]
+
+# Extra requests to make for each site
+[fetch]
+llmstxt = true              # many requests, and doesn't lead to more sites
+webfinger = true            # many requests, leads to a few Mastodon accounts
+human_json = true
+wander = true               # false also ignores start.wander
+blogrolls = true
+rel_meta = true             # only saves the files to look at later
+
+[mastodon]
+enabled = true
+followers = true
+following = true
+max_accounts = 0            # accounts to read the lists of; 0 means no limit
+max_pages = 500             # pages of each list, 80 accounts a page; 0 means no limit

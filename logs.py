@@ -14,7 +14,8 @@ class RelativeFormatter(logging.Formatter):
 
 fetch_log = logging.getLogger("fetch")
 fetch_log.setLevel(logging.DEBUG)
-fetch_handler = logging.FileHandler("fetch.log", mode="w")
+# delay=True so the last log isn't wiped out until there's something to write.
+fetch_handler = logging.FileHandler("fetch.log", mode="w", delay=True)
 fetch_handler.setFormatter(
     RelativeFormatter(
         "%(asctime)s %(relsecs)8.3f %(message)s", datefmt="%H:%M:%S"

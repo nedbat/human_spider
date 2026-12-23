@@ -13,6 +13,7 @@ from typing import Any, Callable, Iterable, Iterator
 
 import listparser
 
+from config import Config, config_from_args
 from mastodon import Mastodon, webfinger_accounts
 from myhttp import (
     fix_url,
@@ -22,6 +23,7 @@ from myhttp import (
     Reservation,
     Resp,
     TryLater,
+    configure_http,
     current_reservation,
     http_stats,
     load_cloudflare_nets,
@@ -220,7 +222,8 @@ def one_from[T](them: Iterable[T]) -> T:
 
 
 class Crawler:
-    def __init__(self) -> None:
+    def __init__(self, config: Config) -> None:
+        self.config = config
         # Items are (priority, sequence, work). Retries go ahead of new work
         # so they arrive close to their reserved slots, and the sequence keeps
         # each priority first-in first-out.
@@ -231,7 +234,6 @@ class Crawler:
         self.waiting: set[asyncio.Task] = set()
         self.start = 0.0
         self.chatty = False
-        self.report_interval = 30
 
         self.sites = Sites()
         self.people: dict[str, list[str]] = collections.defaultdict(list)
@@ -242,7 +244,9 @@ class Crawler:
         self.webfinger_rels: dict[str, set[str]] = collections.defaultdict(set)
         self.llmstxts: set[str] = set()
         self.mastodon = Mastodon(
-            queue_work=self.queue_work, site_for_url=self.site_for_url
+            config=self.config.mastodon,
+            queue_work=self.queue_work,
+            site_for_url=self.site_for_url,
         )
 
     # Generic async working
@@ -259,7 +263,7 @@ class Crawler:
                         f"** Success after {work.retries}, {work.total_delay:.3f}s: {work}"
                     )
             except TryLater as tle:
-                if work.retries >= 20:
+                if work.retries >= self.config.max_retries:
                     error(f"retried {work} {work.retries} times, last {tle.delay:.3f}s")
                     fetch_log.info("Quit  %s", work)
                 else:
@@ -311,7 +315,7 @@ class Crawler:
         wall, cpu, started = sample()
         while True:
             # The rates are for the time since the last report.
-            await asyncio.sleep(self.report_interval)
+            await asyncio.sleep(self.config.report_interval)
             last_wall, last_cpu, last_started = wall, cpu, started
             wall, cpu, started = sample()
             secs = wall - last_wall
@@ -343,8 +347,13 @@ class Crawler:
 
     # Specifics of blog scraping.
 
-    async def site_for_url(self, url: str) -> Site:
-        site, is_new = self.sites.for_url(root_for_url(url))
+    async def site_for_url(self, url: str) -> Site | None:
+        """Get the site for a URL, or None if it's new and we have enough sites."""
+        root = root_for_url(url)
+        limit = self.config.max_sites
+        if limit and len(self.sites) >= limit and root not in self.sites.by_url:
+            return None
+        site, is_new = self.sites.for_url(root)
         if is_new:
             await self.queue_work(self.get_site_data, site=site)
         return site
@@ -402,6 +411,8 @@ class Crawler:
 
     async def read_blogrolls(self, site: Site, resp: Resp) -> None:
         """Read the blogrolls from a site."""
+        if not self.config.fetch.blogrolls:
+            return
         for item in resp.soup().find_all(
             "link", {"rel": "blogroll", "type": "text/xml", "href": True}
         ):
@@ -456,12 +467,15 @@ class Crawler:
                 self.rels[rel].add(site.url)
                 if rel == "meta":
                     print_both(f"rel=meta on {site}: {tag}")
-                    await self.queue_work(self.just_fetch, site=site, url=tag["href"])
+                    if self.config.fetch.rel_meta:
+                        await self.queue_work(
+                            self.just_fetch, site=site, url=tag["href"]
+                        )
 
     async def read_wanderjs(self, console_url: str) -> None:
         # https://codeberg.org/susam/wander#readme
         site = await self.site_for_url(console_url)
-        if site.wander_js:
+        if site is None or site.wander_js:
             return
         resp = await Req(
             "wander.js",
@@ -534,8 +548,10 @@ class Crawler:
         self.read_webmention(site, page_resp)
         await self.read_blogrolls(site, page_resp)
         if not on_bare_platform(site.url):
-            await self.queue_work(self.read_webfinger, site=site)
-            await self.queue_work(self.read_llmstxt, site=site)
+            if self.config.fetch.webfinger:
+                await self.queue_work(self.read_webfinger, site=site)
+            if self.config.fetch.llmstxt:
+                await self.queue_work(self.read_llmstxt, site=site)
 
         hjurl = ""
         if page_resp is not None:
@@ -544,7 +560,7 @@ class Crawler:
             ):
                 hjurl = item["href"]
                 break
-        if hjurl:
+        if hjurl and self.config.fetch.human_json:
             await self.queue_work(self.read_human_json, site=site, hjurl=hjurl)
 
     async def read_human_json(self, site: Site, hjurl: str) -> None:
@@ -569,7 +585,8 @@ class Crawler:
             for vouch in hj.get("vouches", []):
                 vurl = fix_url(vouch["url"])
                 vsite = await self.site_for_url(vurl)
-                vsite.vouchers.add(site.url)
+                if vsite is not None:
+                    vsite.vouchers.add(site.url)
         except Exception as e:
             error(f"reading human.json from {resp.url}", e)
 
@@ -709,28 +726,21 @@ class Crawler:
         print(f"\nFound {len(self.llmstxts)} llms.txt")
         print("\n".join(sorted(self.llmstxts)))
 
-    async def main(self, n_workers: int) -> None:
+    async def main(self) -> None:
+        configure_http(one_per=self.config.one_per, timeout=self.config.timeout)
         await load_cloudflare_nets()
 
-        await self.site_for_url("https://nedbatchelder.com")
-        await self.queue_work(
-            self.read_wanderjs,
-            console_url="https://susam.net/wander",
-        )
-        await self.queue_work(self.load_indieblog)
-        await self.queue_work(self.load_blogroll_org)
-        await self.queue_work(self.load_a_website_is_a_room)
-        await self.queue_work(self.load_noai_webring)
-        await self.queue_work(self.load_ooh_directory)
-        await self.queue_work(self.load_personalsit_es)
-        await self.queue_work(self.load_bubbles_town)
-        await self.queue_work(self.load_melonland_surf_club)
-        await self.queue_work(self.load_hotline_webring)
-        await self.queue_work(self.load_geekring_net)
+        for url in self.config.start.sites:
+            await self.site_for_url(url)
+        if self.config.fetch.wander:
+            for url in self.config.start.wander:
+                await self.queue_work(self.read_wanderjs, console_url=url)
+        for name in self.config.start.directories:
+            await self.queue_work(getattr(self, f"load_{name}"))
 
-        await self.run_workers(n_workers)
+        await self.run_workers(self.config.workers)
         self.print_results()
 
 
 if __name__ == "__main__":
-    asyncio.run(Crawler().main(120))
+    asyncio.run(Crawler(config_from_args(sys.argv)).main())

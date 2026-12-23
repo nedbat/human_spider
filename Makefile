@@ -1,10 +1,13 @@
 .PHONY: spider quality test
 
+CONFIG = default.toml
+
 spider:
+	@uv run config.py $(CONFIG)
 	@-test -e last_found.txt || grep '^Found' out.txt > last_found.txt
 	-rm -rf data
 	mkdir data
-	uv run spider.py > out.txt
+	uv run spider.py $(CONFIG) > out.txt
 	@echo === last time ===
 	@cat last_found.txt
 	@rm last_found.txt

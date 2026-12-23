@@ -29,6 +29,14 @@ I also try to track or follow other kinds of metadata on pages or sites:
 - [webfinger](https://swicg.github.io/activitypub-webfinger/)
 - [llms.txt](https://llmstxt.org/)
 
+## Running
+
+A crawl needs a configuration file:
+
+    uv run spider.py default.toml > out.txt
+
+[default.toml](default.toml) has all of the settings and their default values. Your own file only needs the ones you want to change. `make spider` uses default.toml, or you can choose another file with `make spider CONFIG=quick.toml`.
+
 ## To do
 
 Other sources to explore:
