@@ -30,7 +30,7 @@ def error(msg: str, e: Exception | None = None, tb: bool = True) -> None:
     msg = f"** Error {msg}"
     if loud:
         print_both(msg)
-        if tb:
+        if tb and e is not None:
             traceback.print_exception(e)
     else:
         print(msg)
