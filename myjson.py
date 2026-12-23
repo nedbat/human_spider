@@ -17,7 +17,8 @@ def fix_json(jstr: str) -> str:
     partial = ""
     for line in lines:
         partial += line
-        quotes = partial.count('"') - partial.count(r"\"")
+        # Drop whole escape pairs: a quote after an escaped backslash is real.
+        quotes = re.sub(r"\\.", "", partial).count('"')
         if quotes % 2 == 0:
             fixed.append(partial)
             partial = ""

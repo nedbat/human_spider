@@ -11,7 +11,6 @@ from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-import demjson3
 import listparser
 
 from myhttp import (
@@ -25,7 +24,7 @@ from myhttp import (
     current_reservation,
     load_cloudflare_nets,
 )
-from myjson import fix_json
+from myjson import parse_json
 from logs import fetch_log
 from parse_wander import parse_wander
 from report import error, print_both
@@ -400,7 +399,7 @@ class Crawler:
             filename = slug_for_url(site.url) + f"_ldjson_{i:03d}.json"
             Path("data", filename).write_text(jsonld_str)
             try:
-                jsonld = demjson3.decode(fix_json(jsonld_str))
+                jsonld = parse_json(jsonld_str)
             except Exception as e:
                 error(f"parsing jsonld from {site}", e, tb=False)
             else:
