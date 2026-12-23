@@ -286,6 +286,17 @@ class Resp:
 
 
 @dataclass
+class HttpStats:
+    """Counts of the requests we've made."""
+
+    started: int = 0
+    in_flight: int = 0
+
+
+http_stats = HttpStats()
+
+
+@dataclass
 class Req:
     url: str
     base: str = ""
@@ -324,6 +335,8 @@ class Req:
             )
 
         fetch_log.info("Start %s", show_url)
+        http_stats.started += 1
+        http_stats.in_flight += 1
         try:
             async with aiohttp.ClientSession() as session:
                 headers = {
@@ -358,3 +371,5 @@ class Req:
         except Exception as e:
             fetch_log.info("Error %s: %s: %s", show_url, e.__class__.__name__, e)
             raise
+        finally:
+            http_stats.in_flight -= 1

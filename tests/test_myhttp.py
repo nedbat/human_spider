@@ -342,3 +342,39 @@ def test_unreadable_cloudflare_ranges_stop_us(
 def test_text_encodings(content: bytes, charset: str | None, text: str) -> None:
     http_resp: Any = SimpleNamespace(charset=charset)
     assert Resp(http_resp, content).text() == text
+
+
+@pytest.mark.parametrize("status", [200, 500])
+def test_http_stats(
+    status: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    stats = myhttp.HttpStats()
+    monkeypatch.setattr(myhttp, "http_stats", stats)
+    monkeypatch.setattr(myhttp, "limiter", RateLimiter(one_per=0))
+    monkeypatch.chdir(tmp_path)
+    Path("data").mkdir()
+    during: list[int] = []
+
+    async def handle(request: web.Request) -> web.Response:
+        during.append(stats.in_flight)
+        return web.Response(status=status)
+
+    async def fetch() -> None:
+        app = web.Application()
+        app.router.add_get("/", handle)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        try:
+            await web.TCPSite(runner, "127.0.0.1", 0).start()
+            url = f"http://127.0.0.1:{runner.addresses[0][1]}/"
+            for _ in range(2):
+                try:
+                    await Req(url).get()
+                except aiohttp.ClientResponseError:
+                    assert status == 500
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(fetch())
+    assert during == [1, 1]
+    assert (stats.started, stats.in_flight) == (2, 0)

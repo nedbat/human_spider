@@ -333,3 +333,29 @@ def test_mastodon_later_pages_are_spaced_out(monkeypatch: pytest.MonkeyPatch) ->
 )
 def test_is_llmstxt(text: str, ok: bool) -> None:
     assert is_llmstxt(text) == ok
+
+
+def test_progress_report(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stats = HttpStats()
+    monkeypatch.setattr(spider, "http_stats", stats)
+
+    async def busy() -> None:
+        stats.started += 5
+        stats.in_flight = 3
+        await asyncio.sleep(0.15)
+
+    async def run() -> None:
+        crawler = Crawler()
+        crawler.report_interval = 0.05
+        await crawler.queue_work(busy)
+        await crawler.queue_work(busy)
+        await crawler.run_workers(1)
+
+    asyncio.run(run())
+    first = capsys.readouterr().err.splitlines()[0]
+    match = re.search(r"1 to do, .* 3 in flight, ([\d.]+) req/s, \d+% cpu$", first)
+    assert match
+    # 5 requests in at least 0.05 seconds.
+    assert 0 < float(match[1]) <= 100

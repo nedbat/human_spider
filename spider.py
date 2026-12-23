@@ -24,6 +24,7 @@ from myhttp import (
     Resp,
     TryLater,
     current_reservation,
+    http_stats,
     limiter,
     load_cloudflare_nets,
 )
@@ -392,14 +393,26 @@ class Crawler:
         await self.put_work(work, priority=RETRY_PRIORITY)
 
     async def reporter(self) -> None:
+        def sample() -> tuple[float, float, int]:
+            return time.monotonic(), time.process_time(), http_stats.started
+
+        wall, cpu, started = sample()
         while True:
+            # The rates are for the time since the last report.
+            await asyncio.sleep(self.report_interval)
+            last_wall, last_cpu, last_started = wall, cpu, started
+            wall, cpu, started = sample()
+            secs = wall - last_wall
             if self.queue.qsize() or self.waiting:
                 print(
                     "### "
                     + f"{nice_seconds(int(time.time() - self.start))}: "
                     + f"{self.queue.qsize()} to do, "
                     + f"{len(self.waiting)} waiting, "
-                    + f"{len(self.sites)} sites",
+                    + f"{len(self.sites)} sites, "
+                    + f"{http_stats.in_flight} in flight, "
+                    + f"{(started - last_started) / secs:.1f} req/s, "
+                    + f"{(cpu - last_cpu) / secs:.0%} cpu",
                     file=sys.stderr,
                 )
 
