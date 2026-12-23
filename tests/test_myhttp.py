@@ -309,3 +309,26 @@ def test_unreadable_cloudflare_ranges_stop_us(
     fake_response(monkeypatch, content)
     with pytest.raises((RuntimeError, ValueError)):
         asyncio.run(load_cloudflare_nets())
+
+
+@pytest.mark.parametrize(
+    "content, charset, text",
+    [
+        ("João".encode(), None, "João"),
+        ("João".encode("utf-8-sig"), None, "João"),
+        # The header is wrong.
+        ("João".encode(), "iso-8859-1", "João"),
+        ("João".encode("cp1252"), "utf-8", "João"),
+        ("João".encode("cp1252"), "nonsense", "João"),
+        # The header is right.
+        ("Привет".encode("cp1251"), "windows-1251", "Привет"),
+        ("日本語".encode("shift_jis"), "SJIS", "日本語"),
+        # No header, so we have to guess.
+        ("João “x”".encode("cp1252"), None, "João “x”"),
+        # Nothing works, but we get what we can.
+        (b"\xef\xbb\xbf<html>\x81\xe9", None, "<html>\ufffdé"),
+    ],
+)
+def test_text_encodings(content: bytes, charset: str | None, text: str) -> None:
+    http_resp: Any = SimpleNamespace(charset=charset)
+    assert Resp(http_resp, content).text() == text

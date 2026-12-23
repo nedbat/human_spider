@@ -1,6 +1,7 @@
 """HTTP helpers."""
 
 import asyncio
+import codecs
 import contextvars
 import ipaddress
 import json
@@ -249,8 +250,16 @@ class Resp:
         return json.loads(self.content)
 
     def text(self) -> str:
-        # Assume utf-8, fix it later if we need to
-        return self.content.decode("utf-8-sig")
+        # Try utf-8 first: other encodings are rarely valid utf-8 by accident,
+        # but the charset in the header is often wrong.
+        content = self.content.removeprefix(codecs.BOM_UTF8)
+        for encoding in ["utf-8", self.resp.charset]:
+            if encoding:
+                try:
+                    return content.decode(encoding)
+                except (LookupError, ValueError):
+                    pass
+        return content.decode("cp1252", errors="replace")
 
     def content_type(self) -> str:
         return self.resp.headers.get("content-type", "").partition(";")[0].strip()
