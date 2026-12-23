@@ -11,10 +11,9 @@ from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-import aiohttp
-import bs4
 import listparser
 
+from mastodon import Mastodon
 from myhttp import (
     fix_url,
     root_for_url,
@@ -25,7 +24,6 @@ from myhttp import (
     TryLater,
     current_reservation,
     http_stats,
-    limiter,
     load_cloudflare_nets,
 )
 from myjson import parse_json
@@ -75,90 +73,6 @@ def is_llmstxt(text: str) -> bool:
     # the first line, because a real llms.txt can mention HTML tags.
     first_line = text.partition("\n")[0]
     return not re.search(r"<!doctype|<html", first_line, re.IGNORECASE)
-
-
-# Mastodon servers usually allow 300 API requests per 5 minutes.
-MASTODON_ONE_PER = 1.1
-# They also allow only 300 requests per 15 minutes for pages after the first.
-MASTODON_PAGED_ONE_PER = 3.3
-# How many accounts to read the lists of. Each one can lead to hundreds of
-# sites, which lead to more accounts, so without a limit we might never finish.
-MASTODON_MAX_ACCOUNTS = 99999999
-# How many pages of followers, and of follows, to read for each account.
-MASTODON_MAX_PAGES = 500
-# The most accounts a server will put on a page.
-MASTODON_PAGE_SIZE = 80
-
-# Sites with profile URLs that look like Mastodon's, but aren't.
-NOT_MASTODON = [
-    "medium.com",
-    "substack.com",
-    "threads.com",
-    "threads.net",
-    "tiktok.com",
-    "youtube.com",
-]
-
-
-def parse_mastodon(text: str) -> tuple[str, str] | None:
-    """Get (user, host) from @user@host or a profile URL, or None if it's neither."""
-    text = text.strip()
-    if match := re.fullmatch(r"@?([\w.-]+)@([\w.-]+\.\w+)", text):
-        user, host = match.groups()
-    else:
-        try:
-            parts = urllib.parse.urlparse(text)
-            host = parts.hostname or ""
-        except ValueError:
-            return None
-        match = re.fullmatch(r"/(?:@|users/)([\w.-]+)/?", parts.path)
-        if parts.scheme not in ("http", "https") or not host or not match:
-            return None
-        user = match[1]
-    host = host.lower()
-    if any(host == site or host.endswith(f".{site}") for site in NOT_MASTODON):
-        return None
-    return user.lower(), host
-
-
-def wait_for_mastodon_page(host: str) -> None:
-    """Raise TryLater if it's too soon to ask this host for a page after the first."""
-    resource = f"mastodon pages on {host}"
-    held = current_reservation.get()
-    if held is not None and held.resource != resource:
-        # We've had our turn here, and then had to wait for the usual limit.
-        return
-    reservation = limiter.should_wait(resource, held, MASTODON_PAGED_ONE_PER)
-    if reservation is not None:
-        raise TryLater(
-            delay=reservation.when - limiter.clock(),
-            reason=f"limit for {resource}",
-            reservation=reservation,
-        )
-
-
-def mastodon_profile_links(account: dict) -> Iterator[str]:
-    """The websites linked from a Mastodon profile, as returned by the API."""
-    values = [account.get("note")]
-    values += [field.get("value") for field in account.get("fields") or []]
-    # The div is because BeautifulSoup warns about text with no tags.
-    html = f"<div>{' '.join(v for v in values if v)}</div>"
-    for tag in bs4.BeautifulSoup(html, "html.parser").find_all("a", href=True):
-        if {"mention", "hashtag"} & set(tag.get("class") or []):
-            continue
-        if "tag" in (tag.get("rel") or []):
-            continue
-        href = str(tag["href"]).strip()
-        try:
-            parts = urllib.parse.urlparse(href)
-            if parts.scheme not in ("http", "https") or not parts.hostname:
-                continue
-        except ValueError:
-            continue
-        # Fediverse profiles and posts would only lead us to their servers.
-        if re.match(r"/(@|users/)[^/]", parts.path):
-            continue
-        yield href
 
 
 class Site:
@@ -327,11 +241,9 @@ class Crawler:
         self.rels: dict[str, set[str]] = collections.defaultdict(set)
         self.webfinger_rels: dict[str, set[str]] = collections.defaultdict(set)
         self.llmstxts: set[str] = set()
-        # Accounts we've queued, as (user, host).
-        self.mastodon_queued: set[tuple[str, str]] = set()
-        # URLs of accounts that exist, and whether their lists are public.
-        self.mastodon_accounts: dict[str, bool] = {}
-        self.mastodon_pages = 0
+        self.mastodon = Mastodon(
+            queue_work=self.queue_work, site_for_url=self.site_for_url
+        )
 
     # Generic async working
 
@@ -614,7 +526,9 @@ class Crawler:
         self.read_feed_links(site, page_resp)
         self.read_jsonld(site, page_resp)
         self.read_relme(site, page_resp)
-        await self.queue_mastodon(site)
+        await self.mastodon.queue_accounts(
+            [site.fediverse_creator or "", *sorted(site.relme)]
+        )
         await self.read_rels(site, page_resp)
         self.read_webmention(site, page_resp)
         await self.read_blogrolls(site, page_resp)
@@ -657,79 +571,6 @@ class Crawler:
                 vsite.vouchers.add(site.url)
         except Exception as e:
             error(f"reading human.json from {resp.url}", e)
-
-    # Mastodon. Web pages lead to accounts, and the profiles of an account's
-    # followers and follows lead to more web pages. We never examine an account
-    # just because another account is connected to it.
-
-    async def queue_mastodon(self, site: Site) -> None:
-        """Examine the Mastodon accounts mentioned on a site."""
-        for text in [site.fediverse_creator or "", *sorted(site.relme)]:
-            acct = parse_mastodon(text)
-            if acct is not None and acct not in self.mastodon_queued:
-                self.mastodon_queued.add(acct)
-                user, host = acct
-                await self.queue_work(self.read_mastodon_account, user=user, host=host)
-
-    def enough_mastodon(self) -> bool:
-        """Have we read the lists of as many accounts as we want to?"""
-        return sum(self.mastodon_accounts.values()) >= MASTODON_MAX_ACCOUNTS
-
-    async def read_mastodon_account(self, user: str, host: str) -> None:
-        if self.enough_mastodon():
-            return
-        # Many of these aren't Mastodon accounts, so failing is fine.
-        resp = await Req(
-            f"https://{host}/api/v1/accounts/lookup?acct={user}",
-            fail_ok=True,
-            ok_content_types=["application/json"],
-            one_per=MASTODON_ONE_PER,
-        ).get()
-        if resp is None:
-            return
-        account = resp.json()
-        if not isinstance(account, dict) or not account.get("id"):
-            return
-        # One account can be mentioned with different host names.
-        url = account.get("url") or f"https://{host}/@{user}"
-        # Other workers may have reached the limit during our request.
-        if url in self.mastodon_accounts or self.enough_mastodon():
-            return
-        public = not account.get("hide_collections")
-        self.mastodon_accounts[url] = public
-        if public:
-            for kind in ["followers", "following"]:
-                await self.queue_work(
-                    self.read_mastodon_list,
-                    url=f"https://{host}/api/v1/accounts/{account['id']}/{kind}?limit={MASTODON_PAGE_SIZE}",
-                    page=1,
-                )
-
-    async def read_mastodon_list(self, url: str, page: int) -> None:
-        """Read one page of an account's followers or follows."""
-        if page > 1:
-            wait_for_mastodon_page(urllib.parse.urlparse(url).netloc)
-        failure = f"couldn't read page {page} of mastodon list {url}"
-        try:
-            resp = await Req(url, one_per=MASTODON_ONE_PER).get()
-        except aiohttp.ClientResponseError as e:
-            if e.status in (400, 401, 403):
-                # Some servers don't show lists to the public. That's expected,
-                # so don't clutter stderr with it. Sharkey refuses with a 400.
-                print(f"** Error {failure}: list isn't public: status {e.status}")
-            else:
-                error(f"{failure}: status {e.status}")
-            return
-        if resp is None:
-            error(f"{failure}: rate limited (429)")
-            return
-        self.mastodon_pages += 1
-        for account in resp.json():
-            for link in mastodon_profile_links(account):
-                await self.site_for_url(link)
-        next_url = resp.next_url()
-        if next_url and page < MASTODON_MAX_PAGES:
-            await self.queue_work(self.read_mastodon_list, url=next_url, page=page + 1)
 
     # One-off blog sources.
 
@@ -845,12 +686,7 @@ class Crawler:
         creators = {s.fediverse_creator for s in self.sites}
         print(f"\nFound {len(creators)} fediverse creators")
 
-        public = sum(self.mastodon_accounts.values())
-        print(
-            f"\nFound {len(self.mastodon_accounts)} mastodon accounts, "
-            + f"{public} with public lists (limit {MASTODON_MAX_ACCOUNTS}), "
-            + f"read {self.mastodon_pages} pages"
-        )
+        self.mastodon.print_results()
 
         feeds = sum(len(s.feeds) for s in self.sites)
         print(f"\nFound {feeds} feeds")
