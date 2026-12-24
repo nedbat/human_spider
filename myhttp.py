@@ -70,15 +70,13 @@ def root_for_url(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
-# Don't request from the same IP (or domain on Cloudflare, see limit_key) more
-# than once per this many seconds.
-ONE_PER = .5
 # The longest we'll wait between requests to the same IP
 MAX_ONE_PER = 10
-# How long we'll wait for an answer.
-TIMEOUT: float = 30
-# The most megabytes we'll read of a response. Zero means no limit.
-MAX_MB: float = 5
+# How many seconds we'll wait for an answer. Set by configure_http().
+TIMEOUT: float = 0
+# The most megabytes we'll read of a response. Zero means no limit. Set by
+# configure_http().
+MAX_MB: float = 0
 
 
 @dataclass(frozen=True)
@@ -184,11 +182,13 @@ class RateLimiter:
         info.one_per = min(MAX_ONE_PER, info.one_per * 2)
 
 
-limiter = RateLimiter(one_per=ONE_PER)
+# Don't request from the same IP (or domain on Cloudflare, see limit_key) too
+# often. The time between requests is set by configure_http().
+limiter = RateLimiter(one_per=0)
 
 
 def configure_http(one_per: float, timeout: float, max_mb: float) -> None:
-    """Change the default limits on requests. Call this before crawling."""
+    """Set the limits on requests. Call this before crawling."""
     global TIMEOUT, MAX_MB
     limiter.one_per = one_per
     TIMEOUT = timeout
@@ -333,7 +333,7 @@ class Req:
     fail_ok: bool = False
     ok_errors: Collection[int] = ()
     ok_content_types: Collection[str] = ()
-    # Seconds between requests, if this server needs more than ONE_PER.
+    # Seconds between requests, if this server needs more than usual.
     one_per: float = 0
 
     async def get(self) -> Resp | None:

@@ -1,11 +1,19 @@
+import re
+
 from pathlib import Path
 
 import pytest
 
-from config import DIRECTORIES, Config, ConfigError, config_from_args, read_config
-from spider import Crawler
+import config
 
-DEFAULT_TOML = Path(__file__).parent.parent / "default.toml"
+from config import (
+    DIRECTORIES,
+    ConfigError,
+    config_from_args,
+    make_config,
+    read_config,
+)
+from spider import Crawler
 
 
 def write(tmp_path: Path, text: str) -> str:
@@ -14,19 +22,36 @@ def write(tmp_path: Path, text: str) -> str:
     return str(path)
 
 
-def test_default_toml_has_the_defaults() -> None:
-    assert read_config(str(DEFAULT_TOML)) == Config()
-
-
 def test_missing_settings_have_defaults(tmp_path: Path) -> None:
-    config = read_config(
+    defaults = read_config(str(config.DEFAULTS))
+    conf = read_config(
         write(tmp_path, "workers = 5\none_per = 2\n[mastodon]\nenabled = false\n")
     )
-    assert config.workers == 5
-    assert config.one_per == 2
-    assert not config.mastodon.enabled
-    assert config.mastodon.max_pages == Config().mastodon.max_pages
-    assert config.fetch == Config().fetch
+    assert conf.workers == 5
+    assert conf.one_per == 2
+    assert not conf.mastodon.enabled
+    assert conf.mastodon.max_pages == defaults.mastodon.max_pages
+    assert conf.fetch == defaults.fetch
+
+
+def test_defaults_come_from_default_toml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = config.DEFAULTS.read_text()
+    changed = tmp_path / "default.toml"
+    changed.write_text(re.sub(r"(?m)^workers = .*$", "workers = 7", text))
+    monkeypatch.setattr(config, "DEFAULTS", changed)
+    assert read_config(write(tmp_path, "max_sites = 3")).workers == 7
+
+
+def test_incomplete_defaults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    text = config.DEFAULTS.read_text()
+    changed = tmp_path / "default.toml"
+    changed.write_text(re.sub(r"(?m)^(workers|followers) = .*$", "", text))
+    monkeypatch.setattr(config, "DEFAULTS", changed)
+    with pytest.raises(ConfigError) as err:
+        read_config(write(tmp_path, "max_sites = 3"))
+    assert "default.toml: missing settings: workers" in str(err.value)
 
 
 @pytest.mark.parametrize(
@@ -63,6 +88,6 @@ def test_command_line_needs_a_config_file(args: list[str]) -> None:
 
 
 def test_directories_can_all_be_loaded() -> None:
-    crawler = Crawler(Config())
+    crawler = Crawler(make_config({}))
     for name in DIRECTORIES:
         assert callable(getattr(crawler, f"load_{name}"))

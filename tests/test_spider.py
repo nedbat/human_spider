@@ -9,13 +9,13 @@ import pytest
 
 import spider
 
-from config import Config, FetchConfig, StartConfig
+from config import make_config
 from myhttp import HttpStats, Req, Resp, TryLater
 from spider import Crawler, is_llmstxt
 
 
 def test_retries_go_ahead_of_new_work() -> None:
-    crawler = Crawler(Config())
+    crawler = Crawler(make_config({"max_retries": 1}))
     order: list[str] = []
     tried = False
 
@@ -65,7 +65,8 @@ def test_optional_files_skipped_on_bare_platforms(
     monkeypatch.setattr(Req, "get", fake_get)
 
     async def run() -> None:
-        crawler = Crawler(Config())
+        config = make_config({"fetch": {"webfinger": True, "llmstxt": True}})
+        crawler = Crawler(config)
         await crawler.site_for_url(site_url)
         await crawler.run_workers(1)
 
@@ -105,7 +106,7 @@ def test_progress_report(
         await asyncio.sleep(0.15)
 
     async def run() -> None:
-        crawler = Crawler(Config(report_interval=0.05))
+        crawler = Crawler(make_config({"report_interval": 0.05}))
         await crawler.queue_work(busy)
         await crawler.queue_work(busy)
         await crawler.run_workers(1)
@@ -127,7 +128,7 @@ BUSY_HTML = """
 VOUCHES = {"vouches": [{"url": f"https://friend{num}.example"} for num in range(5)]}
 
 
-def run_main(monkeypatch: pytest.MonkeyPatch, config: Config) -> set[str]:
+def run_main(monkeypatch: pytest.MonkeyPatch, settings: dict[str, Any]) -> set[str]:
     """Run a whole crawl with fake pages, returning the URLs requested."""
     fetched: set[str] = set()
     pages = {
@@ -149,15 +150,15 @@ def run_main(monkeypatch: pytest.MonkeyPatch, config: Config) -> set[str]:
     monkeypatch.setattr(Req, "get", fake_get)
     monkeypatch.setattr(spider, "load_cloudflare_nets", no_nets)
     monkeypatch.setattr(spider, "configure_http", lambda **kwargs: None)
-    asyncio.run(Crawler(config).main())
+    asyncio.run(Crawler(make_config(settings)).main())
     return fetched
 
 
-START = StartConfig(
-    sites=("https://home.example",),
-    wander=("https://wander.example",),
-    directories=("indieblog",),
-)
+START = {
+    "sites": ["https://home.example"],
+    "wander": ["https://wander.example"],
+    "directories": ["indieblog"],
+}
 
 
 @pytest.mark.parametrize(
@@ -174,23 +175,26 @@ START = StartConfig(
 def test_fetch_settings(
     setting: str, url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    on = run_main(monkeypatch, Config(start=START))
-    fetch = FetchConfig(**{setting: False})
-    off = run_main(monkeypatch, Config(start=START, fetch=fetch))
+    on = run_main(monkeypatch, {"start": START, "fetch": {setting: True}})
+    off = run_main(monkeypatch, {"start": START, "fetch": {setting: False}})
     # Some requests have the whole URL, and some have it relative to the site.
     assert any(url.endswith(got) for got in on)
     assert not any(url.endswith(got) for got in off)
 
 
 def test_start_directories(monkeypatch: pytest.MonkeyPatch) -> None:
-    fetched = run_main(monkeypatch, Config(start=START))
+    fetched = run_main(monkeypatch, {"start": START})
     assert "https://indieblog.page/export" in fetched
     assert "https://blogroll.org/" not in fetched
 
 
 def test_max_sites(monkeypatch: pytest.MonkeyPatch) -> None:
-    start = StartConfig(sites=("https://home.example",), wander=(), directories=())
-    fetched = run_main(monkeypatch, Config(max_sites=3, start=start))
+    settings = {
+        "max_sites": 3,
+        "start": {"sites": ["https://home.example"], "wander": [], "directories": []},
+        "fetch": {"human_json": True, "llmstxt": True},
+    }
+    fetched = run_main(monkeypatch, settings)
     assert {url for url in fetched if url.startswith("https:")} == {
         "https://home.example",
         "https://friend0.example",
@@ -210,7 +214,7 @@ def test_max_retries(max_retries: int, tries: int) -> None:
         raise TryLater(delay=0, reason="test")
 
     async def run() -> None:
-        crawler = Crawler(Config(max_retries=max_retries))
+        crawler = Crawler(make_config({"max_retries": max_retries}))
         await crawler.queue_work(never_works)
         await crawler.run_workers(1)
 

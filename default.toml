@@ -1,5 +1,5 @@
-# The default settings for a crawl. Your own config file only needs the settings
-# you want to change: any it leaves out will have the values shown here.
+# The default settings for a crawl. This file is always read first, so your own
+# config file only needs the settings you want to change.
 
 # Overall size and speed
 workers = 120

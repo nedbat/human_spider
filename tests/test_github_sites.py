@@ -11,7 +11,7 @@ import pytest
 
 import github_sites
 
-from config import Config
+from config import make_config
 from spider import Crawler
 
 TOKEN = "sekrit"
@@ -163,7 +163,7 @@ def test_failure_keeps_the_old_list(
 
 def load_sites() -> list[str]:
     async def run() -> list[str]:
-        crawler = Crawler(Config())
+        crawler = Crawler(make_config({}))
         await crawler.load_github_sites()
         return [site.url for site in crawler.sites]
 

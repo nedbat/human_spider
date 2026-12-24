@@ -47,6 +47,11 @@ def cloudflare_nets(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+@pytest.fixture(autouse=True)
+def timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(myhttp, "TIMEOUT", 30)
+
+
 @pytest.fixture
 def clock() -> FakeClock:
     return FakeClock()

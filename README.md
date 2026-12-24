@@ -36,7 +36,7 @@ A crawl needs a configuration file:
 
     uv run spider.py default.toml > out.txt
 
-[default.toml](default.toml) has all of the settings and their default values. Your own file only needs the ones you want to change. `make spider` uses default.toml, or you can choose another file with `make spider CONFIG=quick.toml`.
+[default.toml](default.toml) has all of the settings and their default values. It's always read first, so your own file only needs the settings you want to change. `make spider` uses default.toml, or you can choose another file with `make spider CONFIG=quick.toml`.
 
 To find sites through GitHub, run `make github` before a crawl. It searches for repos with a human.json file and writes the addresses of their sites to github_sites.txt. The crawl then looks for the live human.json on each site. It needs a GitHub token in the `GITHUB_TOKEN` environment variable. The token doesn't need any scopes.
 

@@ -3,14 +3,15 @@
 import sys
 import tomllib
 
-from dataclasses import dataclass, field, fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
-from myhttp import MAX_MB, ONE_PER, TIMEOUT
 
+# This explains the settings, and is the only place that has their defaults.
+DEFAULTS = Path(__file__).with_name("default.toml")
 
-# Each of these has a Crawler.load_* method.
+# The names start.directories can use. Each has a Crawler.load_* method.
 DIRECTORIES = (
     "github_sites",
     "indieblog",
@@ -30,47 +31,44 @@ class ConfigError(Exception):
     """Something is wrong with a configuration file."""
 
 
-# default.toml explains the settings.
-
-
 @dataclass(frozen=True)
 class StartConfig:
-    sites: tuple[str, ...] = ("https://nedbatchelder.com",)
-    wander: tuple[str, ...] = ("https://susam.net/wander",)
-    directories: tuple[str, ...] = DIRECTORIES
+    sites: tuple[str, ...]
+    wander: tuple[str, ...]
+    directories: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class FetchConfig:
-    llmstxt: bool = True
-    webfinger: bool = True
-    human_json: bool = True
-    wander: bool = True
-    blogrolls: bool = True
-    rel_meta: bool = True
+    llmstxt: bool
+    webfinger: bool
+    human_json: bool
+    wander: bool
+    blogrolls: bool
+    rel_meta: bool
 
 
 @dataclass(frozen=True)
 class MastodonConfig:
-    enabled: bool = True
-    followers: bool = True
-    following: bool = True
-    max_accounts: int = 0
-    max_pages: int = 500
+    enabled: bool
+    followers: bool
+    following: bool
+    max_accounts: int
+    max_pages: int
 
 
 @dataclass(frozen=True)
 class Config:
-    workers: int = 120
-    max_sites: int = 0
-    one_per: float = ONE_PER
-    timeout: float = TIMEOUT
-    max_mb: float = MAX_MB
-    max_retries: int = 20
-    report_interval: float = 30
-    start: StartConfig = field(default_factory=StartConfig)
-    fetch: FetchConfig = field(default_factory=FetchConfig)
-    mastodon: MastodonConfig = field(default_factory=MastodonConfig)
+    workers: int
+    max_sites: int
+    one_per: float
+    timeout: float
+    max_mb: float
+    max_retries: int
+    report_interval: float
+    start: StartConfig
+    fetch: FetchConfig
+    mastodon: MastodonConfig
 
 
 def convert(value: Any, want: Any, name: str) -> Any:
@@ -103,23 +101,48 @@ def build(cls: Any, data: dict[str, Any], prefix: str = "") -> Any:
     types = {fld.name: fld.type for fld in fields(cls)}
     if unknown := [f"{prefix}{name}" for name in data if name not in types]:
         raise ConfigError(f"unknown settings: {', '.join(unknown)}")
+    if missing := [f"{prefix}{name}" for name in types if name not in data]:
+        raise ConfigError(f"missing settings: {', '.join(missing)}")
     return cls(
         **{name: convert(val, types[name], prefix + name) for name, val in data.items()}
     )
 
 
+def merge(base: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
+    """Combine two sets of settings, table by table."""
+    merged = dict(base)
+    for name, value in changes.items():
+        old = merged.get(name)
+        if isinstance(old, dict) and isinstance(value, dict):
+            value = merge(old, value)
+        merged[name] = value
+    return merged
+
+
+def read_toml(path: Path) -> dict[str, Any]:
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def make_config(settings: dict[str, Any]) -> Config:
+    """Make a Config from some settings, with default.toml supplying the rest."""
+    config = build(Config, merge(read_toml(DEFAULTS), settings))
+    for name in ["workers", "timeout", "report_interval"]:
+        if not getattr(config, name):
+            raise ConfigError(f"{name} can't be 0")
+    for name in config.start.directories:
+        if name not in DIRECTORIES:
+            raise ConfigError(f"unknown directory in start.directories: {name!r}")
+    return config
+
+
 def read_config(path: str) -> Config:
     """Read a config file. Settings it doesn't mention have their defaults."""
-    try:
-        config = build(Config, tomllib.loads(Path(path).read_text(encoding="utf-8")))
-        for name in ["workers", "timeout", "report_interval"]:
-            if not getattr(config, name):
-                raise ConfigError(f"{name} can't be 0")
-        for name in config.start.directories:
-            if name not in DIRECTORIES:
-                raise ConfigError(f"unknown directory in start.directories: {name!r}")
-    except (OSError, ValueError, ConfigError) as e:
-        raise ConfigError(f"Couldn't read config file {path}: {e}") from e
+    # Check the defaults alone first, so that errors name the right file.
+    for file in [DEFAULTS, Path(path)]:
+        try:
+            config = make_config(read_toml(file))
+        except (OSError, ValueError, ConfigError) as e:
+            raise ConfigError(f"Couldn't read config file {file}: {e}") from e
     return config
 
 
