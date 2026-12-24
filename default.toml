@@ -6,6 +6,7 @@ workers = 120
 max_sites = 0               # ignore new sites after this many; 0 means no limit
 one_per = 0.5               # seconds between requests to one server
 timeout = 30                # seconds to wait for an answer
+max_mb = 5                  # skip files with more megabytes than this; 0 means no limit
 max_retries = 20            # times to requeue rate-limited work
 report_interval = 30        # seconds between progress lines
 

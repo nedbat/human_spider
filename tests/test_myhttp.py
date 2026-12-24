@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 import ipaddress
 import logging
 
@@ -17,6 +18,7 @@ from myhttp import (
     RateLimiter,
     Req,
     Resp,
+    TooBig,
     TryLater,
     current_reservation,
     limit_key,
@@ -378,3 +380,62 @@ def test_http_stats(
     asyncio.run(fetch())
     assert during == [1, 1]
     assert (stats.started, stats.in_flight) == (2, 0)
+
+
+@pytest.mark.parametrize("how", ["declared", "undeclared", "compressed"])
+@pytest.mark.parametrize(
+    "size, max_mb, ok",
+    [
+        (20_000, 0.02, True),
+        (20_001, 0.02, False),
+        (2_000_000, 0.02, False),
+        (2_000_000, 0, True),
+    ],
+)
+def test_size_limit(
+    how: str,
+    size: int,
+    max_mb: float,
+    ok: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(myhttp, "MAX_MB", max_mb)
+    monkeypatch.setattr(myhttp, "limiter", RateLimiter(one_per=0))
+    monkeypatch.chdir(tmp_path)
+    Path("data").mkdir()
+    content = b"x" * size
+
+    async def handle(request: web.Request) -> web.StreamResponse:
+        if how == "declared":
+            return web.Response(body=content)
+        if how == "compressed":
+            squeezed = gzip.compress(content)
+            assert len(squeezed) < 20_000
+            return web.Response(body=squeezed, headers={"Content-Encoding": "gzip"})
+        resp = web.StreamResponse()
+        await resp.prepare(request)
+        await resp.write(content)
+        return resp
+
+    async def fetch() -> None:
+        app = web.Application()
+        app.router.add_get("/", handle)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        try:
+            await web.TCPSite(runner, "127.0.0.1", 0).start()
+            url = f"http://127.0.0.1:{runner.addresses[0][1]}/"
+            if ok:
+                resp = await Req(url).get()
+                assert resp is not None
+                assert resp.content == content
+            else:
+                assert await Req(url, fail_ok=True).get() is None
+                with pytest.raises(TooBig):
+                    await Req(url).get()
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(fetch())
+    assert len(list(Path("data").iterdir())) == ok

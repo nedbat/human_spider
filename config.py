@@ -7,11 +7,12 @@ from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
-from myhttp import ONE_PER, TIMEOUT
+from myhttp import MAX_MB, ONE_PER, TIMEOUT
 
 
 # Each of these has a Crawler.load_* method.
 DIRECTORIES = (
+    "github_sites",
     "indieblog",
     "blogroll_org",
     "a_website_is_a_room",
@@ -22,7 +23,6 @@ DIRECTORIES = (
     "melonland_surf_club",
     "hotline_webring",
     "geekring_net",
-    "github_sites",
 )
 
 
@@ -65,6 +65,7 @@ class Config:
     max_sites: int = 0
     one_per: float = ONE_PER
     timeout: float = TIMEOUT
+    max_mb: float = MAX_MB
     max_retries: int = 20
     report_interval: float = 30
     start: StartConfig = field(default_factory=StartConfig)

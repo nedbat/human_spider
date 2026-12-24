@@ -77,6 +77,8 @@ ONE_PER = .5
 MAX_ONE_PER = 10
 # How long we'll wait for an answer.
 TIMEOUT: float = 30
+# The most megabytes we'll read of a response. Zero means no limit.
+MAX_MB: float = 5
 
 
 @dataclass(frozen=True)
@@ -185,11 +187,12 @@ class RateLimiter:
 limiter = RateLimiter(one_per=ONE_PER)
 
 
-def configure_http(one_per: float, timeout: float) -> None:
-    """Change the default request spacing and timeout. Call this before crawling."""
-    global TIMEOUT
+def configure_http(one_per: float, timeout: float, max_mb: float) -> None:
+    """Change the default limits on requests. Call this before crawling."""
+    global TIMEOUT, MAX_MB
     limiter.one_per = one_per
     TIMEOUT = timeout
+    MAX_MB = max_mb
 
 
 # Hostname to IP address. DNS can give a different answer each time, and a
@@ -240,6 +243,26 @@ def limit_key(host: str, ip: str) -> str:
         # slower than we have to be, and there aren't many of them.
         return ".".join(host.split(".")[-2:])
     return ip
+
+
+class TooBig(aiohttp.ClientError):
+    """A response was larger than MAX_MB."""
+
+
+async def read_body(resp: aiohttp.ClientResponse) -> bytes:
+    """Read a response, or raise TooBig without reading all of it."""
+    limit = MAX_MB * 1_000_000 or float("inf")
+    if (resp.content_length or 0) > limit:
+        raise TooBig(f"{resp.content_length} bytes")
+    # The length can be missing, and it's the compressed size. Some servers send
+    # crawlers a small response that expands to many gigabytes, so count the
+    # bytes as they're expanded.
+    body = bytearray()
+    async for chunk in resp.content.iter_any():
+        body += chunk
+        if len(body) > limit:
+            raise TooBig(f"more than {MAX_MB} MB")
+    return bytes(body)
 
 
 @dataclass
@@ -372,7 +395,14 @@ class Req:
                     ):
                         return None
                     resp.raise_for_status()
-                    rresp = Resp(resp, await resp.content.read())
+                    try:
+                        content = await read_body(resp)
+                    except TooBig as e:
+                        fetch_log.info("Too big %s: %s", show_url, e)
+                        if self.fail_ok:
+                            return None
+                        raise
+                    rresp = Resp(resp, content)
                     rresp.save(dirname="data")
                     return rresp
         except Exception as e:

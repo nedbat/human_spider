@@ -736,7 +736,11 @@ class Crawler:
         print("\n".join(sorted(self.llmstxts)))
 
     async def main(self) -> None:
-        configure_http(one_per=self.config.one_per, timeout=self.config.timeout)
+        configure_http(
+            one_per=self.config.one_per,
+            timeout=self.config.timeout,
+            max_mb=self.config.max_mb,
+        )
         await load_cloudflare_nets()
 
         for url in self.config.start.sites:

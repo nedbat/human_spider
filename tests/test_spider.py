@@ -148,7 +148,7 @@ def run_main(monkeypatch: pytest.MonkeyPatch, config: Config) -> set[str]:
 
     monkeypatch.setattr(Req, "get", fake_get)
     monkeypatch.setattr(spider, "load_cloudflare_nets", no_nets)
-    monkeypatch.setattr(spider, "configure_http", lambda one_per, timeout: None)
+    monkeypatch.setattr(spider, "configure_http", lambda **kwargs: None)
     asyncio.run(Crawler(config).main())
     return fetched
 
