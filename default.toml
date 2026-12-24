@@ -11,9 +11,14 @@ report_interval = 30        # seconds between progress lines
 
 # Where to begin
 [start]
-sites = ["https://nedbatchelder.com"]
-wander = ["https://susam.net/wander"]
+sites = [
+    "https://nedbatchelder.com",
+]
+wander = [
+    "https://susam.net/wander",
+]
 directories = [
+    "github_sites",         # needs `make github` first
     "indieblog",
     "blogroll_org",
     "a_website_is_a_room",

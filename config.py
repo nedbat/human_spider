@@ -22,6 +22,7 @@ DIRECTORIES = (
     "melonland_surf_club",
     "hotline_webring",
     "geekring_net",
+    "github_sites",
 )
 
 

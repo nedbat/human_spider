@@ -630,6 +630,15 @@ class Crawler:
         for line in Path("ooh_directory.txt").open():
             await self.site_for_url(line.strip())
 
+    async def load_github_sites(self) -> None:
+        # Sites that seem to have a human.json, from github_sites.py.
+        path = Path("github_sites.txt")
+        if not path.exists():
+            error(f"no {path}, run `make github` to create it")
+            return
+        for line in path.open():
+            await self.site_for_url(line.strip())
+
     async def load_personalsit_es(self) -> None:
         # https://personalsit.es/
         resp = await Req("https://personalsit.es").get()
