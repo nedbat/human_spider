@@ -1,0 +1,12 @@
+# A lite crawl
+
+# Where to begin
+[start]
+directories = [
+    "github_sites",
+]
+
+# Extra requests to make for each site
+[fetch]
+llmstxt = false             # many requests, and doesn't lead to more sites
+webfinger = true            # many requests, leads to a few Mastodon accounts
